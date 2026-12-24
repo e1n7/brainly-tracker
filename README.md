@@ -7,6 +7,7 @@ The browser helper reads only the visible `answers` count from the ambassador's 
 ## Features
 
 - `/answers link <url>` saves a Brainly profile and creates a one-time sync link.
+- `/answers tutorial` returns the public step-by-step usage guide.
 - The sync page provides a **Sync to Slack** bookmarklet for use on the Brainly profile page.
 - `/answers` shows the latest synced Brainly count.
 - `/answers sync` creates a fresh 30-minute sync link.
@@ -62,6 +63,7 @@ If the link expires, run `/answers sync` to create a new one. Each ambassador mu
 
 ## Commands
 
+- `/answers tutorial` — open the complete browser-sync and leaderboard tutorial at `PUBLIC_APP_URL/tutorial`.
 - `/answers link <url>` — save a public Brainly profile and create a sync link.
 - `/answers sync` — create a fresh one-time sync link.
 - `/answers` — show the latest lifetime account count from the latest sync.
@@ -81,6 +83,8 @@ The process runs both the Slack Socket Mode connection and an HTTP server. Confi
 - **Fly.io:** deploy as a long-running app, set secrets with `fly secrets set`, expose the HTTP port, and mount a Fly Volume for SQLite.
 
 The `/healthz` endpoint returns `{ "ok": true }`. Use one app instance unless you move sync state to a shared database.
+
+The public tutorial is available at `PUBLIC_APP_URL/tutorial`. Share that page with ambassadors who need help linking their profile, installing the bookmarklet, syncing counts, or using the period leaderboards.
 
 ## Data model and security
 
