@@ -26,8 +26,18 @@ db.exec(`
     delta INTEGER NOT NULL,
     logged_at TEXT NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS brainly_syncs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    slack_id TEXT NOT NULL,
+    profile_url TEXT NOT NULL,
+    brainly_name TEXT,
+    brainly_count INTEGER NOT NULL,
+    synced_at TEXT NOT NULL
+  );
   CREATE INDEX IF NOT EXISTS idx_answer_logs_slack_logged
     ON answer_logs (slack_id, logged_at);
+  CREATE INDEX IF NOT EXISTS idx_brainly_syncs_slack_synced
+    ON brainly_syncs (slack_id, synced_at);
 `);
 for (const statement of [
   'ALTER TABLE ambassadors ADD COLUMN brainly_name TEXT',
@@ -118,11 +128,45 @@ export const getAmbassadorBySyncToken = (token) => {
 };
 export const clearSyncToken = (slackId) => db.prepare('UPDATE ambassadors SET sync_token_hash = NULL, sync_token_expires_at = NULL WHERE slack_id = ?').run(slackId);
 export function saveBrainlySync(slackId, { url, name, count, syncedAt = isoNow() }) {
-  db.prepare(`UPDATE ambassadors SET profile_url = ?, brainly_name = ?, brainly_count = ?, synced_at = ?, sync_error = NULL,
-    sync_token_hash = NULL, sync_token_expires_at = NULL, updated_at = ? WHERE slack_id = ?`).run(url, name || null, count, syncedAt, isoNow(), slackId);
+  const save = db.transaction(() => {
+    db.prepare(`UPDATE ambassadors SET profile_url = ?, brainly_name = ?, brainly_count = ?, synced_at = ?, sync_error = NULL,
+      sync_token_hash = NULL, sync_token_expires_at = NULL, updated_at = ? WHERE slack_id = ?`).run(url, name || null, count, syncedAt, isoNow(), slackId);
+    db.prepare('INSERT INTO brainly_syncs (slack_id, profile_url, brainly_name, brainly_count, synced_at) VALUES (?, ?, ?, ?, ?)').run(slackId, url, name || null, count, syncedAt);
+  });
+  save();
 }
 export const getSyncedLeaderboard = (limit = 15) => db.prepare(`SELECT slack_id, profile_url, brainly_name, brainly_count, synced_at
   FROM ambassadors WHERE brainly_count IS NOT NULL ORDER BY brainly_count DESC, slack_id ASC LIMIT ?`).all(limit);
+
+function progressRows(days, now = new Date()) {
+  if (!Number.isInteger(days) || days <= 0) throw new Error('Progress period must be a positive number of days.');
+  const endIso = now.toISOString();
+  const startIso = new Date(now.getTime() - days * 86400000).toISOString();
+  const snapshots = db.prepare('SELECT * FROM brainly_syncs WHERE synced_at < ? ORDER BY slack_id, synced_at, id').all(endIso);
+  const byUser = new Map();
+  for (const snapshot of snapshots) {
+    if (!byUser.has(snapshot.slack_id)) byUser.set(snapshot.slack_id, []);
+    byUser.get(snapshot.slack_id).push(snapshot);
+  }
+  return [...byUser.values()].flatMap((history) => {
+    const current = history.filter((snapshot) => snapshot.synced_at >= startIso && snapshot.synced_at < endIso);
+    if (!current.length) return [];
+    const baseline = [...history].reverse().find((snapshot) => snapshot.synced_at < startIso);
+    const latest = current[current.length - 1];
+    const first = baseline || current[0];
+    return [{
+      slack_id: latest.slack_id,
+      profile_url: latest.profile_url,
+      brainly_name: latest.brainly_name,
+      total: Math.max(0, latest.brainly_count - first.brainly_count),
+      current_count: latest.brainly_count,
+      sync_count: current.length,
+      has_baseline: Boolean(baseline)
+    }];
+  }).sort((a, b) => b.total - a.total || b.current_count - a.current_count || a.slack_id.localeCompare(b.slack_id));
+}
+export const getProgressLeaderboard = (days, now = new Date(), limit = 15) => progressRows(days, now).slice(0, limit);
+export const getProgressForUser = (slackId, days, now = new Date()) => progressRows(days, now).find((row) => row.slack_id === slackId) || null;
 
 export function logAnswers(slackId, delta, loggedAtIso = null) {
   if (!Number.isInteger(delta)) throw new Error('Answer delta must be an integer.');

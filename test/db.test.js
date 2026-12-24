@@ -66,3 +66,16 @@ test('sync tokens expire, are single-use, and persist the synced count', () => {
   const expired = db.issueSyncToken('SYNC1', -1);
   assert.equal(db.getAmbassadorBySyncToken(expired.token), null);
 });
+
+test('historical sync snapshots calculate progress for selected periods', () => {
+  db.setProfileUrl('HIST1', 'https://brainly.ph/app/profile/history');
+  db.saveBrainlySync('HIST1', { url: 'https://brainly.ph/app/profile/history', name: 'History', count: 100, syncedAt: '2026-12-01T00:00:00.000Z' });
+  db.saveBrainlySync('HIST1', { url: 'https://brainly.ph/app/profile/history', name: 'History', count: 110, syncedAt: '2026-12-10T00:00:00.000Z' });
+  db.saveBrainlySync('HIST1', { url: 'https://brainly.ph/app/profile/history', name: 'History', count: 125, syncedAt: '2026-12-20T00:00:00.000Z' });
+  const now = new Date('2026-12-24T00:00:00.000Z');
+  assert.equal(db.getProgressForUser('HIST1', 14, now).total, 25);
+  assert.equal(db.getProgressForUser('HIST1', 14, now).has_baseline, true);
+  db.setProfileUrl('HIST2', 'https://brainly.ph/app/profile/history2');
+  db.saveBrainlySync('HIST2', { url: 'https://brainly.ph/app/profile/history2', name: 'New', count: 50, syncedAt: '2026-12-20T00:00:00.000Z' });
+  assert.equal(db.getProgressForUser('HIST2', 1, new Date('2026-12-21T00:00:00.000Z')).total, 0);
+});

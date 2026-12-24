@@ -1,6 +1,6 @@
 # Brainly Tracker
 
-Brainly Tracker is a Slack Socket Mode app for Brainly ambassadors. Each ambassador links a public Brainly profile, opens a one-time browser sync page while viewing that profile, and sends the visible answer count to Slack. The app stores the count and shares synced totals in a Slack leaderboard.
+Brainly Tracker is a Slack Socket Mode app for Brainly ambassadors. Each ambassador links a public Brainly profile, opens a one-time browser sync page while viewing that profile, and sends the visible answer count to Slack. The app stores historical snapshots so the team can compare answers made during the last 7, 14, 30, 60, or 90 days instead of only seeing a lifetime account total.
 
 The browser helper reads only the visible `answers` count from the ambassador's own Brainly page. It does not collect passwords, cookies, or session tokens, and it does not bypass CAPTCHAs, rate limits, or anti-bot controls.
 
@@ -10,7 +10,9 @@ The browser helper reads only the visible `answers` count from the ambassador's 
 - The sync page provides a **Sync to Slack** bookmarklet for use on the Brainly profile page.
 - `/answers` shows the latest synced Brainly count.
 - `/answers sync` creates a fresh 30-minute sync link.
-- `/answers leaderboard` posts all synced Brainly counts in-channel.
+- `/answers week|2 weeks|month|2 months|3 months` shows your answer progress for that period.
+- `/answers leaderboard [week|2 weeks|month|2 months|3 months]` posts period progress in-channel.
+- Historical sync snapshots are retained to calculate progress between two counts.
 - One-time tokens are hashed in SQLite and expire after 30 minutes.
 - Manual `/answers add <n>` and `/answers set-today <n>` remain available as a fallback.
 
@@ -53,8 +55,8 @@ Set `PUBLIC_APP_URL` to the externally reachable HTTPS URL of the deployed app, 
 3. Drag **Sync to Slack** to the browser bookmarks bar.
 4. Open the linked Brainly profile in the same browser.
 5. Click the **Sync to Slack** bookmarklet. It reads the visible answer count and sends only the profile URL and count to the app.
-6. Run `/answers` to see your count.
-7. Run `/answers leaderboard` to publish the synced counts for everyone in the channel.
+6. Run `/answers week` to see your answers made during the last 7 days.
+7. Run `/answers leaderboard 2 weeks` to publish everyone’s progress during the last 14 days.
 
 If the link expires, run `/answers sync` to create a new one. Each ambassador must complete the browser sync from their own Brainly profile; this is intentional because the deployed server cannot access Brainly profiles directly.
 
@@ -62,8 +64,9 @@ If the link expires, run `/answers sync` to create a new one. Each ambassador mu
 
 - `/answers link <url>` — save a public Brainly profile and create a sync link.
 - `/answers sync` — create a fresh one-time sync link.
-- `/answers` — show the latest synced Brainly count.
-- `/answers leaderboard` — post synced Brainly counts in-channel.
+- `/answers` — show the latest lifetime account count from the latest sync.
+- `/answers week|2 weeks|month|2 months|3 months` — show answers made during that period.
+- `/answers leaderboard [week|2 weeks|month|2 months|3 months]` — post period progress in-channel; no argument means the last 7 days.
 - `/answers add <n>` — manual fallback delta.
 - `/answers set-today <n>` — manual fallback daily total.
 - `/answers today|week|month|month YYYY-MM|all` — legacy manual totals.
@@ -81,6 +84,8 @@ The `/healthz` endpoint returns `{ "ok": true }`. Use one app instance unless yo
 
 ## Data model and security
 
-`ambassadors` stores the Slack user, profile URL, latest count, sync timestamp, and a hash of the expiring sync token. The plaintext token is returned only in the Slack response link and is never stored. The `/api/sync` endpoint accepts only a matching, unexpired token and profile URL. `answer_logs` stores legacy manual deltas.
+`ambassadors` stores the Slack user, profile URL, latest count, sync timestamp, and a hash of the expiring sync token. `brainly_syncs` stores append-only count snapshots used for period calculations. The plaintext token is returned only in the Slack response link and is never stored. The `/api/sync` endpoint accepts only a matching, unexpired token and profile URL. `answer_logs` stores legacy manual deltas.
+
+For accurate period totals, each ambassador should sync near the beginning and end of the period. If there is only one sync in a period, the app displays zero measured progress and explains that another sync is needed. If nobody has synced during a selected period, the leaderboard tells the channel how to start instead of showing an empty or misleading total.
 
 See [SECURITY.md](SECURITY.md) for private vulnerability reporting and operational guidance. This project is released under the [MIT License](LICENSE).

@@ -5,7 +5,8 @@ import {
   timezone, getTodayRange, getWeekRange, getMonthRange, getCurrentMonthRange,
   getAllTimeRange, getSumForRange, getAllTimeSum, logAnswers, setTodayTotal,
   setProfileUrl, getProfileUrl, getAmbassador, issueSyncToken,
-  getAmbassadorBySyncToken, saveBrainlySync, getSyncedLeaderboard, getLeaderboardForRange
+  getAmbassadorBySyncToken, saveBrainlySync,
+  getProgressLeaderboard, getProgressForUser
 } from './db.js';
 
 dotenv.config();
@@ -17,7 +18,7 @@ if (!process.env.SLACK_BOT_TOKEN || !process.env.SLACK_APP_TOKEN) {
 const port = Number(process.env.PORT || 3000);
 const publicAppUrl = (process.env.PUBLIC_APP_URL || `http://localhost:${port}`).replace(/\/$/, '');
 const app = new App({ token: process.env.SLACK_BOT_TOKEN, appToken: process.env.SLACK_APP_TOKEN, socketMode: true });
-const help = '*Brainly Tracker commands*\n`/answers link <Brainly profile URL>` — save your profile and get a browser sync link\n`/answers` — show your latest synced Brainly count\n`/answers sync` — generate a new browser sync link\n`/answers leaderboard` — post synced Brainly counts in-channel\n`/answers today|week|month|month YYYY-MM|all` — legacy manual totals\n`/answers add <n>` and `/answers set-today <n>` — legacy manual fallback\n`/answers help` — show this help';
+const help = '*Brainly Tracker commands*\n`/answers link <Brainly profile URL>` — save your profile and get a browser sync link\n`/answers sync` — generate a new browser sync link\n`/answers` — show your latest synced Brainly count\n`/answers week|2 weeks|month|2 months|3 months` — show answers made during that period\n`/answers leaderboard [week|2 weeks|month|2 months|3 months]` — post period progress in-channel\n`/answers add <n>` and `/answers set-today <n>` — legacy manual fallback\n`/answers help` — show this help';
 
 const brainlyHost = (hostname) => /(^|\.)brainly\.(ph|com|co\.uk|in|id|pl|es|pt|ro|ru|tr|de|fr|it|br)$/i.test(hostname);
 function cleanBrainlyUrl(value) {
@@ -76,6 +77,18 @@ function rangeFor(scope) {
   throw new Error('Unknown range. Use today, week, month, month YYYY-MM, or all.');
 }
 
+function progressPeriod(args) {
+  const value = args.join(' ').toLowerCase();
+  const periods = {
+    week: { days: 7, label: 'the last 7 days' },
+    '2 weeks': { days: 14, label: 'the last 14 days' },
+    month: { days: 30, label: 'the last 30 days' },
+    '2 months': { days: 60, label: 'the last 60 days' },
+    '3 months': { days: 90, label: 'the last 90 days' }
+  };
+  return periods[value] || null;
+}
+
 app.command('/answers', async ({ command, ack, respond }) => {
   await ack();
   const input = (command.text || '').trim();
@@ -96,10 +109,12 @@ app.command('/answers', async ({ command, ack, respond }) => {
       return respond(reply(`Here is your new one-time <${instructions.url}|Brainly sync link>. Open it and follow the instructions; it expires in 30 minutes.`));
     }
     if (subcommand === 'leaderboard') {
-      const rows = getSyncedLeaderboard();
-      if (!rows.length) return respond({ response_type: 'in_channel', text: 'No Brainly counts have been synced yet. Use `/answers link <public Brainly profile URL>`.' });
-      const lines = rows.map((row, index) => `${index + 1}. ${row.brainly_name ? `*${row.brainly_name}*` : `<@${row.slack_id}>`} — *${row.brainly_count.toLocaleString()}* answers${row.profile_url ? ` · <${row.profile_url}|profile>` : ''}`);
-      return respond({ response_type: 'in_channel', text: `*Brainly answer leaderboard*\n${lines.join('\n')}\n_Synced from each ambassador’s browser._` });
+      const period = progressPeriod(args.slice(1)) || { days: 7, label: 'the last 7 days' };
+      const rows = getProgressLeaderboard(period.days);
+      if (!rows.length) return respond({ response_type: 'in_channel', text: `No Brainly ambassador has synced a count during ${period.label} yet. Ask ambassadors to use \/answers link and then \/answers sync.` });
+      if (rows.length === 1 && rows[0].slack_id === userId) return respond({ response_type: 'in_channel', text: `You are currently the only ambassador with a Brainly sync during ${period.label}. Ask another ambassador to link and sync their profile so a leaderboard can be compared.` });
+      const lines = rows.map((row, index) => `${index + 1}. ${row.brainly_name ? `*${row.brainly_name}*` : `<@${row.slack_id}>`} — *${row.total.toLocaleString()}* answers in period${row.has_baseline ? '' : ' (baseline needed)'}${row.profile_url ? ` · <${row.profile_url}|profile>` : ''}`);
+      return respond({ response_type: 'in_channel', text: `*Brainly answer progress leaderboard — ${period.label}*\n${lines.join('\n')}\n_Sync at the beginning and end of a period for the most accurate progress._` });
     }
     if (subcommand === 'add') {
       const n = Number(args[1]);
@@ -112,6 +127,13 @@ app.command('/answers', async ({ command, ack, respond }) => {
       if (!Number.isInteger(n) || n < 0) throw new Error('Usage: `/answers set-today <non-negative integer>`.');
       const result = setTodayTotal(userId, n);
       return respond(reply(`Today’s manual fallback total is now *${result.total}*.`));
+    }
+    const period = progressPeriod(args);
+    if (period) {
+      const progress = getProgressForUser(userId, period.days);
+      if (!progress) return respond(reply(`You have no Brainly sync during ${period.label}. Use \/answers sync, then click the bookmarklet on your Brainly profile.`));
+      const baselineNote = progress.has_baseline ? '' : ' This is your first sync in the period; sync again later to measure your actual progress.';
+      return respond(reply(`You made *${progress.total.toLocaleString()}* Brainly answers in ${period.label}. Current account count: *${progress.current_count.toLocaleString()}*.${baselineNote}`));
     }
     const ambassador = getAmbassador(userId);
     if (ambassador?.brainly_count !== null && ambassador?.brainly_count !== undefined) {
