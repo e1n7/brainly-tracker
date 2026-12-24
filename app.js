@@ -31,8 +31,8 @@ function cleanBrainlyUrl(value) {
 function escapeHtml(value) { return String(value).replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char])); }
 function reply(text) { return { response_type: 'ephemeral', text }; }
 function syncUrl(token) { return `${publicAppUrl}/sync?token=${encodeURIComponent(token)}`; }
-function issueInstructions(slackId) {
-  const { token, expiresAt } = issueSyncToken(slackId);
+async function issueInstructions(slackId) {
+  const { token, expiresAt } = await issueSyncToken(slackId);
   return { url: syncUrl(token), expiresAt };
 }
 
@@ -80,22 +80,22 @@ web.options('/api/sync', (_req, res) => res.set('Access-Control-Allow-Origin', '
 web.get('/', (_req, res) => res.type('html').send(dashboardPage()));
 web.get('/healthz', (_req, res) => res.json({ ok: true }));
 web.get('/tutorial', (_req, res) => res.type('html').send(tutorialPage()));
-web.get('/sync', (req, res) => {
+web.get('/sync', async (req, res) => {
   const token = String(req.query.token || '');
-  const row = getAmbassadorBySyncToken(token);
+  const row = await getAmbassadorBySyncToken(token);
   if (!row) return res.status(410).send('This sync link is invalid or expired. Run /answers sync again in Slack.');
   res.type('html').send(syncPage(token, row.sync_token_expires_at));
 });
-web.post('/api/sync', (req, res) => {
+web.post('/api/sync', async (req, res) => {
   res.set('Access-Control-Allow-Origin', '*');
   const { token, profileUrl, count, name = null } = req.body || {};
-  const row = getAmbassadorBySyncToken(token);
+  const row = await getAmbassadorBySyncToken(token);
   if (!row) return res.status(410).json({ error: 'This sync link is invalid or expired. Run /answers sync again in Slack.' });
   let url;
   try { url = cleanBrainlyUrl(profileUrl); } catch (error) { return res.status(400).json({ error: error.message }); }
   if (url !== row.profile_url) return res.status(400).json({ error: 'This profile does not match the profile linked to your Slack account.' });
   if (!Number.isSafeInteger(count) || count < 0) return res.status(400).json({ error: 'The answer count must be a non-negative integer.' });
-  saveBrainlySync(row.slack_id, { url, name: typeof name === 'string' ? name.slice(0, 100) : null, count });
+  await saveBrainlySync(row.slack_id, { url, name: typeof name === 'string' ? name.slice(0, 100) : null, count });
   return res.json({ ok: true, message: `Synced ${count.toLocaleString()} Brainly answers to Slack.` });
 });
 web.listen(port, () => console.log(`HTTP sync endpoint listening on ${publicAppUrl}`));
@@ -132,18 +132,18 @@ app.command('/answers', async ({ command, ack, respond }) => {
     if (subcommand === 'tutorial') return respond(reply(`Open the Brainly Tracker tutorial: ${publicAppUrl}/tutorial`));
     if (subcommand === 'link') {
       const url = cleanBrainlyUrl(args[1] || '');
-      setProfileUrl(userId, url);
-      const instructions = issueInstructions(userId);
+      await setProfileUrl(userId, url);
+      const instructions = await issueInstructions(userId);
       return respond(reply(`Saved your Brainly profile. Open <${instructions.url}|your one-time sync link>, drag **Sync to Slack** to your bookmarks bar, then click it while viewing your Brainly profile. The link expires in 30 minutes.\nAfter syncing, use \`/answers\` or \`/answers leaderboard\`.`));
     }
     if (subcommand === 'sync') {
-      if (!getProfileUrl(userId)) throw new Error('Link your Brainly profile first: `/answers link https://brainly.ph/app/profile/...`.');
-      const instructions = issueInstructions(userId);
+      if (!await getProfileUrl(userId)) throw new Error('Link your Brainly profile first: `/answers link https://brainly.ph/app/profile/...`.');
+      const instructions = await issueInstructions(userId);
       return respond(reply(`Here is your new one-time <${instructions.url}|Brainly sync link>. Open it and follow the instructions; it expires in 30 minutes.`));
     }
     if (subcommand === 'leaderboard') {
       const period = progressPeriod(args.slice(1)) || { days: 7, label: 'the last 7 days' };
-      const rows = getProgressLeaderboard(period.days);
+      const rows = await getProgressLeaderboard(period.days);
       if (!rows.length) return respond({ response_type: 'in_channel', text: `No Brainly ambassador has synced a count during ${period.label} yet. Ask ambassadors to use \/answers link and then \/answers sync.` });
       if (rows.length === 1 && rows[0].slack_id === userId) return respond({ response_type: 'in_channel', text: `You are currently the only ambassador with a Brainly sync during ${period.label}. Ask another ambassador to link and sync their profile so a leaderboard can be compared.` });
       const lines = rows.map((row, index) => `${index + 1}. ${row.brainly_name ? `*${row.brainly_name}*` : `<@${row.slack_id}>`} — *${row.total.toLocaleString()}* answers in period${row.has_baseline ? '' : ' (baseline needed)'}${row.profile_url ? ` · <${row.profile_url}|profile>` : ''}`);
@@ -152,29 +152,29 @@ app.command('/answers', async ({ command, ack, respond }) => {
     if (subcommand === 'add') {
       const n = Number(args[1]);
       if (!Number.isInteger(n) || n <= 0) throw new Error('Usage: `/answers add <positive integer>`.');
-      logAnswers(userId, n);
+      await logAnswers(userId, n);
       return respond(reply(`Logged *${n}* manual answer${n === 1 ? '' : 's'} as a fallback. Use /answers sync for the browser sync.`));
     }
     if (subcommand === 'set-today') {
       const n = Number(args[1]);
       if (!Number.isInteger(n) || n < 0) throw new Error('Usage: `/answers set-today <non-negative integer>`.');
-      const result = setTodayTotal(userId, n);
+      const result = await setTodayTotal(userId, n);
       return respond(reply(`Today’s manual fallback total is now *${result.total}*.`));
     }
     const period = progressPeriod(args);
     if (period) {
-      const progress = getProgressForUser(userId, period.days);
+      const progress = await getProgressForUser(userId, period.days);
       if (!progress) return respond(reply(`You have no Brainly sync during ${period.label}. Use \/answers sync, then click the bookmarklet on your Brainly profile.`));
       const baselineNote = progress.has_baseline ? '' : ' This is your first sync in the period; sync again later to measure your actual progress.';
       return respond(reply(`You made *${progress.total.toLocaleString()}* Brainly answers in ${period.label}. Current account count: *${progress.current_count.toLocaleString()}*.${baselineNote}`));
     }
-    const ambassador = getAmbassador(userId);
+    const ambassador = await getAmbassador(userId);
     if (ambassador?.brainly_count !== null && ambassador?.brainly_count !== undefined) {
       return respond(reply(`Your synced Brainly count is *${ambassador.brainly_count.toLocaleString()}* answers${ambassador.synced_at ? ` · synced ${new Date(ambassador.synced_at).toLocaleString()}` : ''}.`));
     }
     const scope = subcommand === 'month' && args[1] ? `month ${args[1]}` : subcommand;
     const range = rangeFor(scope);
-    const total = scope === 'all' ? getAllTimeSum(userId) : getSumForRange(userId, range.startIso, range.endIso);
+    const total = scope === 'all' ? await getAllTimeSum(userId) : await getSumForRange(userId, range.startIso, range.endIso);
     return respond(reply(`No synced Brainly count yet. Manual fallback total for *${range.label}*: *${total}*. Use \`/answers sync\` after linking your profile.`));
   } catch (error) {
     return respond(reply(`Couldn’t process that command: ${error.message}`));
