@@ -1,7 +1,7 @@
 {
   "name": "brainly-tracker",
   "version": "1.0.0",
-  "description": "A Slack Socket Mode app for Brainly ambassadors to manually track answer counts with SQLite.",
+  "description": "A Slack Socket Mode app for Brainly ambassadors to sync and share answer counts with SQLite.",
   "private": true,
   "type": "module",
   "engines": {
@@ -15,6 +15,7 @@
   "dependencies": {
     "@slack/bolt": "^4.2.1",
     "better-sqlite3": "^11.7.0",
-    "dotenv": "^16.4.7"
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2"
   }
 }

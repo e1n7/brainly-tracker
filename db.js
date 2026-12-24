@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import Database from 'better-sqlite3';
 import dotenv from 'dotenv';
 
@@ -28,6 +29,16 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_answer_logs_slack_logged
     ON answer_logs (slack_id, logged_at);
 `);
+for (const statement of [
+  'ALTER TABLE ambassadors ADD COLUMN brainly_name TEXT',
+  'ALTER TABLE ambassadors ADD COLUMN brainly_count INTEGER',
+  'ALTER TABLE ambassadors ADD COLUMN synced_at TEXT',
+  'ALTER TABLE ambassadors ADD COLUMN sync_error TEXT',
+  'ALTER TABLE ambassadors ADD COLUMN sync_token_hash TEXT',
+  'ALTER TABLE ambassadors ADD COLUMN sync_token_expires_at TEXT'
+]) {
+  try { db.exec(statement); } catch (error) { if (!String(error.message).includes('duplicate column name')) throw error; }
+}
 
 const isoNow = () => new Date().toISOString();
 const partsFor = (date) => {
@@ -91,6 +102,27 @@ export function setProfileUrl(slackId, url) {
     ON CONFLICT(slack_id) DO UPDATE SET profile_url = excluded.profile_url, updated_at = excluded.updated_at`).run(slackId, url, now);
 }
 export const getProfileUrl = (slackId) => db.prepare('SELECT profile_url FROM ambassadors WHERE slack_id = ?').get(slackId)?.profile_url || null;
+export const getAmbassador = (slackId) => db.prepare('SELECT * FROM ambassadors WHERE slack_id = ?').get(slackId) || null;
+export function issueSyncToken(slackId, expiresInMinutes = 30) {
+  const token = crypto.randomBytes(32).toString('base64url');
+  const hash = crypto.createHash('sha256').update(token).digest('hex');
+  const expiresAt = new Date(Date.now() + expiresInMinutes * 60000).toISOString();
+  db.prepare('UPDATE ambassadors SET sync_token_hash = ?, sync_token_expires_at = ?, updated_at = ? WHERE slack_id = ?').run(hash, expiresAt, isoNow(), slackId);
+  return { token, expiresAt };
+}
+export const getAmbassadorBySyncToken = (token) => {
+  if (!token) return null;
+  const hash = crypto.createHash('sha256').update(token).digest('hex');
+  const row = db.prepare('SELECT * FROM ambassadors WHERE sync_token_hash = ?').get(hash);
+  return row && row.sync_token_expires_at && Date.parse(row.sync_token_expires_at) > Date.now() ? row : null;
+};
+export const clearSyncToken = (slackId) => db.prepare('UPDATE ambassadors SET sync_token_hash = NULL, sync_token_expires_at = NULL WHERE slack_id = ?').run(slackId);
+export function saveBrainlySync(slackId, { url, name, count, syncedAt = isoNow() }) {
+  db.prepare(`UPDATE ambassadors SET profile_url = ?, brainly_name = ?, brainly_count = ?, synced_at = ?, sync_error = NULL,
+    sync_token_hash = NULL, sync_token_expires_at = NULL, updated_at = ? WHERE slack_id = ?`).run(url, name || null, count, syncedAt, isoNow(), slackId);
+}
+export const getSyncedLeaderboard = (limit = 15) => db.prepare(`SELECT slack_id, profile_url, brainly_name, brainly_count, synced_at
+  FROM ambassadors WHERE brainly_count IS NOT NULL ORDER BY brainly_count DESC, slack_id ASC LIMIT ?`).all(limit);
 
 export function logAnswers(slackId, delta, loggedAtIso = null) {
   if (!Number.isInteger(delta)) throw new Error('Answer delta must be an integer.');

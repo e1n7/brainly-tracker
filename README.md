@@ -1,77 +1,86 @@
 # Brainly Tracker
 
-Brainly Tracker is a small Slack Socket Mode app for Brainly ambassadors to manually record answer counts, review personal totals, and share leaderboards. It uses Node.js 20+, Slack Bolt, and SQLite (`better-sqlite3`) with an append-only answer ledger so historical ranges remain queryable.
+Brainly Tracker is a Slack Socket Mode app for Brainly ambassadors. Each ambassador links a public Brainly profile, opens a one-time browser sync page while viewing that profile, and sends the visible answer count to Slack. The app stores the count and shares synced totals in a Slack leaderboard.
 
-> MVP scope: this project does **not** scrape Brainly or bypass anti-bot protections. Reliable manual logging is the current source of truth.
+The browser helper reads only the visible `answers` count from the ambassador's own Brainly page. It does not collect passwords, cookies, or session tokens, and it does not bypass CAPTCHAs, rate limits, or anti-bot controls.
 
 ## Features
 
-- `/answers` slash command with today, week, month, specific month, and all-time totals.
-- Positive manual logging with `/answers add <n>`.
-- Corrective daily totals with `/answers set-today <n>`.
-- HTTPS Brainly profile links with `/answers link <url>`.
-- In-channel leaderboards for today, week, month, a specific month, or all time.
-- Configurable IANA timezone boundaries via `TRACKER_TIMEZONE` (default `UTC`; `Asia/Manila` is supported).
-- Append-only SQLite storage that preserves every adjustment.
+- `/answers link <url>` saves a Brainly profile and creates a one-time sync link.
+- The sync page provides a **Sync to Slack** bookmarklet for use on the Brainly profile page.
+- `/answers` shows the latest synced Brainly count.
+- `/answers sync` creates a fresh 30-minute sync link.
+- `/answers leaderboard` posts all synced Brainly counts in-channel.
+- One-time tokens are hashed in SQLite and expire after 30 minutes.
+- Manual `/answers add <n>` and `/answers set-today <n>` remain available as a fallback.
 
 ## Requirements
 
 - Node.js 20 or newer.
 - A Slack app configured for Socket Mode.
-- A Slack bot token and app-level token. Never commit real tokens or a database file.
+- A public HTTPS deployment URL. The browser running on `brainly.ph` must be able to call the sync endpoint.
+- A persistent SQLite volume in production.
 
 ## Local setup
 
 ```bash
 cp .env.example .env
-# Edit .env and set SLACK_BOT_TOKEN and SLACK_APP_TOKEN
+# Set SLACK_BOT_TOKEN, SLACK_APP_TOKEN, and PUBLIC_APP_URL
 npm install
 npm test
 npm start
 ```
 
-The app uses `./brainly.db` by default. Set `DATABASE_PATH` to use another location. Set `TRACKER_TIMEZONE=Asia/Manila` if daily/weekly/monthly boundaries should follow Philippine time; all stored timestamps remain ISO UTC values.
+Set `PUBLIC_APP_URL` to the externally reachable HTTPS URL of the deployed app, for example `https://brainly-tracker.example.com`. Do not use `localhost` for real Slack users. `DATABASE_PATH` defaults to `./brainly.db`; `PORT` defaults to `3000`.
 
 ## Slack dashboard checklist
 
-1. Create or open the Slack app **Brainly Tracker** (App ID `A0D0G8C3ESC`).
-2. Enable **Socket Mode** and create an app-level token with `connections:write`. Put the resulting `xapp-...` value in `SLACK_APP_TOKEN`.
-3. Under **OAuth & Permissions**, add bot scope `commands` and `chat:write`. Install or reinstall the app, then put the `xoxb-...` bot token in `SLACK_BOT_TOKEN`.
-4. Under **Slash Commands**, create `/answers` and ensure it is enabled for the app. Socket Mode does not require a public Request URL.
-5. Invite the bot to channels where an in-channel leaderboard should be posted.
-6. Start the app and test `/answers help`, `/answers add 1`, and `/answers leaderboard today`.
+1. Open the Slack app **Brainly Tracker** (App ID `A0CV20WBF6W`).
+2. Enable **Socket Mode** and create an app-level token with `connections:write`. Put the `xapp-...` value in `SLACK_APP_TOKEN`.
+3. Under **OAuth & Permissions**, add bot scopes `commands` and `chat:write`. Install or reinstall the app, then put the `xoxb-...` token in `SLACK_BOT_TOKEN`.
+4. Under **Slash Commands**, create `/answers`. Socket Mode does not require a public Request URL.
+5. Invite the bot to channels where the leaderboard should be posted.
+
+## Ambassador workflow
+
+1. In Slack, run:
+
+   ```text
+   /answers link https://brainly.ph/app/profile/44277290
+   ```
+
+2. Open the one-time link returned by Slack.
+3. Drag **Sync to Slack** to the browser bookmarks bar.
+4. Open the linked Brainly profile in the same browser.
+5. Click the **Sync to Slack** bookmarklet. It reads the visible answer count and sends only the profile URL and count to the app.
+6. Run `/answers` to see your count.
+7. Run `/answers leaderboard` to publish the synced counts for everyone in the channel.
+
+If the link expires, run `/answers sync` to create a new one. Each ambassador must complete the browser sync from their own Brainly profile; this is intentional because the deployed server cannot access Brainly profiles directly.
 
 ## Commands
 
-- `/answers` or `/answers today` — your count for today.
-- `/answers week` — your count for the current Monday–Sunday week.
-- `/answers month` — your count for the current month.
-- `/answers month YYYY-MM` — your count for a specific month.
-- `/answers all` — your all-time logged count.
-- `/answers add <n>` — append a positive answer delta for now.
-- `/answers set-today <n>` — append the adjustment needed to make today’s total `n`.
-- `/answers link <url>` — save your HTTPS Brainly profile URL.
-- `/answers leaderboard [today|week|month|month YYYY-MM|all]` — post a ranked leaderboard in the channel.
-- `/answers help` — show the concise command reference.
+- `/answers link <url>` — save a public Brainly profile and create a sync link.
+- `/answers sync` — create a fresh one-time sync link.
+- `/answers` — show the latest synced Brainly count.
+- `/answers leaderboard` — post synced Brainly counts in-channel.
+- `/answers add <n>` — manual fallback delta.
+- `/answers set-today <n>` — manual fallback daily total.
+- `/answers today|week|month|month YYYY-MM|all` — legacy manual totals.
+- `/answers help` — show the command reference.
 
 ## Deployment notes
 
-The process must stay running because it maintains a Slack Socket Mode connection. Configure the three environment values (`SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN`, and optionally `TRACKER_TIMEZONE`) in the hosting provider’s secret/environment settings. Use a persistent disk or volume for `DATABASE_PATH`; an ephemeral filesystem will lose the SQLite ledger on restart or redeploy.
+The process runs both the Slack Socket Mode connection and an HTTP server. Configure `SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN`, `PUBLIC_APP_URL`, `PORT`, and optionally `TRACKER_TIMEZONE` in the hosting provider's environment settings. Use a persistent disk or volume for `DATABASE_PATH`; an ephemeral filesystem will lose linked profiles and sync state.
 
-- **Render:** create a Background Worker, set the start command to `npm start`, and attach a persistent disk mounted at the directory containing `DATABASE_PATH`.
-- **Railway:** deploy the repository, use `npm start` as the start command, add a volume, and point `DATABASE_PATH` at the mounted volume.
-- **Fly.io:** deploy as a long-running app, set secrets with `fly secrets set`, and use a Fly Volume mounted where the SQLite database is stored. Run one app instance unless you add a database designed for multi-writer access.
+- **Render:** create a Background Worker or web service, set the start command to `npm start`, and attach a persistent disk. Set `PUBLIC_APP_URL` to the public HTTPS service URL.
+- **Railway:** deploy the repository, use `npm start`, add a volume, and set `PUBLIC_APP_URL` to the generated HTTPS domain.
+- **Fly.io:** deploy as a long-running app, set secrets with `fly secrets set`, expose the HTTP port, and mount a Fly Volume for SQLite.
 
-For production, enable provider health/restart policies and review logs without printing token values or private user data. SQLite is appropriate for a single process and modest usage; move to a managed database before horizontally scaling workers.
+The `/healthz` endpoint returns `{ "ok": true }`. Use one app instance unless you move sync state to a shared database.
 
-## Data model
+## Data model and security
 
-`ambassadors` stores the latest profile URL and update timestamp. `answer_logs` stores each signed delta, Slack user ID, and UTC timestamp. Totals are calculated from the ledger rather than overwriting historical rows. The schema and range helpers live in `db.js`; the test suite uses a temporary SQLite database.
-
-## Future scheduled sync architecture
-
-If Brainly later provides an approved API or an explicitly permitted integration, add a scheduled worker that fetches only authorized data, validates it, caches responses, and appends idempotent deltas to this ledger. A future Playwright-based adapter should run only with permission, use a cache and backoff, keep credentials in a secret manager, and never attempt to defeat CAPTCHAs, rate limits, or other anti-bot controls. Manual logging remains available as a fallback.
-
-## Security and license
+`ambassadors` stores the Slack user, profile URL, latest count, sync timestamp, and a hash of the expiring sync token. The plaintext token is returned only in the Slack response link and is never stored. The `/api/sync` endpoint accepts only a matching, unexpired token and profile URL. `answer_logs` stores legacy manual deltas.
 
 See [SECURITY.md](SECURITY.md) for private vulnerability reporting and operational guidance. This project is released under the [MIT License](LICENSE).
