@@ -84,7 +84,7 @@ The process runs both the Slack Socket Mode connection and an HTTP server. Confi
 
 The `/healthz` endpoint returns `{ "ok": true }`. Use one app instance unless you move sync state to a shared database.
 
-The public tutorial is available at `PUBLIC_APP_URL/tutorial`. Share that page with ambassadors who need help linking their profile, installing the bookmarklet, syncing counts, or using the period leaderboards.
+The main dashboard is available at `PUBLIC_APP_URL/` and starts with a quick-start walkthrough banner. The full tutorial is available at `PUBLIC_APP_URL/tutorial`; share it with ambassadors who need help linking their profile, installing the bookmarklet, syncing counts, or using the period leaderboards.
 
 ## Data model and security
 
