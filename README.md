@@ -19,10 +19,11 @@ The browser helper reads only the visible answer count from the ambassador's own
 
 ## Architecture
 
-The free deployment uses only Supabase:
+The free deployment uses Supabase for the backend and GitHub Pages for the static web pages:
 
 - **Supabase Postgres** stores ambassadors, sync snapshots, and legacy answer logs.
-- **Supabase Edge Functions** serve the dashboard, tutorial, browser sync page, sync API, and Slack slash command.
+- **Supabase Edge Functions** serve the sync API and Slack slash command.
+- **GitHub Pages** serves the rendered dashboard, tutorial, and one-time browser sync page. Supabase's default function domain rewrites HTML responses to plain text, so these static pages avoid that limitation.
 - **Slack HTTP slash commands** send signed requests directly to the Edge Function.
 - **The ambassador's browser** reads the visible count from Brainly and sends it through a one-time token.
 
@@ -79,7 +80,7 @@ Set these secrets in the Supabase project settings. Enter the values in the Supa
 - `SLACK_SIGNING_SECRET`
 - `SLACK_BOT_TOKEN`
 - `SUPABASE_SERVICE_ROLE_KEY`
-- `PUBLIC_APP_URL=https://rlyvzozmtnjfnvczojgy.supabase.co/functions/v1/brainly-tracker`
+- `PUBLIC_APP_URL=https://e1n7.github.io/brainly-tracker`
 
 Supabase supplies the function's `SUPABASE_URL` automatically. The function has JWT verification disabled at the platform layer because it authenticates Slack requests with Slack signatures and browser sync requests with one-time tokens.
 
@@ -93,7 +94,7 @@ POST /functions/v1/brainly-tracker/api/sync
 POST /functions/v1/brainly-tracker
 ```
 
-`/sync` tokens are single-use and expire after 30 minutes. The sync endpoint checks the token, linked profile URL, and count format before writing a snapshot.
+The GitHub Pages site contains the rendered pages in `docs/`. Set `PUBLIC_APP_URL` to the final GitHub Pages URL after enabling Pages. The static `sync.html` page sends counts to the Supabase `/api/sync` endpoint. Tokens are single-use and expire after 30 minutes. The sync endpoint checks the token, linked profile URL, and count format before writing a snapshot.
 
 ## Ambassador workflow
 
@@ -122,9 +123,16 @@ If the link expires, run `/answers sync` to create a new one. Each ambassador mu
 - `/answers leaderboard [week|2 weeks|month|2 months|3 months]` — post period progress in-channel. The default is the last 7 days.
 - `/answers help` — show the command reference.
 
-## Dashboard and tutorial
+## GitHub Pages setup
 
-The main dashboard is served at the function base URL and includes a quick-start walkthrough banner. The full tutorial is available at `/tutorial`. Share it with ambassadors who need help linking their profile, installing the bookmarklet, syncing counts, or using period leaderboards.
+1. Open the repository's **Settings → Pages**.
+2. Under **Build and deployment**, choose **Deploy from a branch**.
+3. Select the `main` branch and the `/docs` folder, then save.
+4. Wait for GitHub to publish the site at `https://e1n7.github.io/brainly-tracker/`.
+5. In Supabase Edge Function secrets, update `PUBLIC_APP_URL` to that published URL without a trailing slash.
+6. Use the GitHub Pages URLs for the dashboard, tutorial, and browser sync page.
+
+The main dashboard includes a quick-start walkthrough banner. The full tutorial is available at `/tutorial.html`. Slack-generated sync links use `/sync.html?token=...` after `PUBLIC_APP_URL` is updated.
 
 The health check returns `{ "ok": true }`. A sync request without a valid token returns an expired or invalid-link response.
 
