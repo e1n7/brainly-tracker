@@ -13,7 +13,9 @@ const html = (body: string, status = 200) => new Response(body, { status, header
 const db = async (path: string, init: RequestInit = {}) => {
   const response = await fetch(`${REST_URL}/${path}`, { ...init, headers: { ...headers, ...(init.headers || {}) } });
   if (!response.ok) throw new Error(`Database request failed: ${response.status}`);
-  return response.status === 204 ? null : response.json();
+  if (response.status === 204) return null;
+  const text = await response.text();
+  return text ? JSON.parse(text) : null;
 };
 const nowIso = () => new Date().toISOString();
 const escapeHtml = (value: unknown) => String(value).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
@@ -78,7 +80,7 @@ async function slackVerify(req: Request, raw: string) {
 function tutorialUrl() { return `${PUBLIC_APP_URL}/tutorial`; }
 function syncPage(token: string, expiresAt: string) {
   const endpoint = `${PUBLIC_APP_URL}/api/sync`;
-  const bookmarklet = `javascript:(async()=>{const t=${JSON.stringify(token)},u=location.href.split('#')[0],m=document.body.innerText.match(/\\banswers\\s+([\\d,]+)/i);if(!m){alert('Could not find an answer count on this Brainly profile.');return}const r=await fetch(${JSON.stringify(endpoint)},{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:t,profileUrl:u,count:Number(m[1].replace(/,/g,''))})});const j=await r.json();alert(j.message||j.error||'Sync complete.')})()`;
+  const bookmarklet = `javascript:(async()=>{const t=${JSON.stringify(token)},u=location.href.split('#')[0],s=document.body.innerText.replace(/\\u00a0/g,' '),m=s.match(/(?:\\banswers\\s*[:\\-]?\\s*([\\d, ]+)|([\\d, ]+)\\s*\\banswers\\b)/i);if(!m){alert('Could not find an answer count on this Brainly profile.');return}const c=Number((m[1]||m[2]).replace(/[ ,]/g,''));if(!Number.isSafeInteger(c)){alert('The detected Brainly answer count was invalid.');return}const r=await fetch(${JSON.stringify(endpoint)},{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:t,profileUrl:u,count:c})});const j=await r.json();alert(j.message||j.error||'Sync complete.')})()`;
   return `<!doctype html><meta name="viewport" content="width=device-width"><title>Brainly Tracker Sync</title><style>body{font:16px system-ui;max-width:680px;margin:40px auto;padding:0 20px;line-height:1.6}a{display:inline-block;background:#4a154b;color:#fff;padding:12px 18px;border-radius:7px;text-decoration:none;font-weight:700}</style><h1>Sync your Brainly count</h1><p>Drag this button to your bookmarks bar, open your linked Brainly profile, then click the bookmarklet.</p><p><a href="${escapeHtml(bookmarklet)}">Sync to Slack</a></p><p>The helper reads only the visible answer count. It does not collect passwords, cookies, or session credentials.</p><p>This one-time link expires at ${escapeHtml(new Date(expiresAt).toLocaleString())}.</p><p><a href="${escapeHtml(tutorialUrl())}">Read the complete tutorial</a></p>`;
 }
 async function commandResponse(command: Record<string, string>) {
