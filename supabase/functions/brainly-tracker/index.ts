@@ -1,0 +1,150 @@
+import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+
+const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
+const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+const SLACK_SIGNING_SECRET = Deno.env.get("SLACK_SIGNING_SECRET")!;
+const SLACK_BOT_TOKEN = Deno.env.get("SLACK_BOT_TOKEN")!;
+const PUBLIC_APP_URL = (Deno.env.get("PUBLIC_APP_URL") || `${SUPABASE_URL}/functions/v1/brainly-tracker`).replace(/\/$/, "");
+const REST_URL = `${SUPABASE_URL}/rest/v1`;
+const headers = { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, "Content-Type": "application/json" };
+
+const json = (body: unknown, status = 200, extra: Record<string, string> = {}) => new Response(JSON.stringify(body), { status, headers: { ...extra, "Content-Type": "application/json" } });
+const html = (body: string, status = 200) => new Response(body, { status, headers: { "Content-Type": "text/html; charset=utf-8" } });
+const db = async (path: string, init: RequestInit = {}) => {
+  const response = await fetch(`${REST_URL}/${path}`, { ...init, headers: { ...headers, ...(init.headers || {}) } });
+  if (!response.ok) throw new Error(`Database request failed: ${response.status}`);
+  return response.status === 204 ? null : response.json();
+};
+const nowIso = () => new Date().toISOString();
+const escapeHtml = (value: unknown) => String(value).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
+const userRow = async (slackId: string) => (await db(`ambassadors?slack_id=eq.${encodeURIComponent(slackId)}&select=*`))[0] || null;
+const profileHost = (hostname: string) => /(^|\.)brainly\.(ph|com|co\.uk|in|id|pl|es|pt|ro|ru|tr|de|fr|it|br)$/i.test(hostname);
+function cleanBrainlyUrl(value: string) {
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "https:" || !profileHost(url.hostname) || !url.pathname.includes("/profile/")) throw new Error();
+    return `${url.origin}${url.pathname}`;
+  } catch { throw new Error("Use a public HTTPS Brainly profile URL, for example https://brainly.ph/app/profile/44277290."); }
+}
+async function hashToken(token: string) {
+  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
+  return [...new Uint8Array(bytes)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+async function issueToken(slackId: string) {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  const token = btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+  const expiresAt = new Date(Date.now() + 30 * 60000).toISOString();
+  await db(`ambassadors?slack_id=eq.${encodeURIComponent(slackId)}`, { method: "PATCH", body: JSON.stringify({ sync_token_hash: await hashToken(token), sync_token_expires_at: expiresAt, updated_at: nowIso() }) });
+  return { token, expiresAt };
+}
+async function rowForToken(token: string) {
+  if (!token) return null;
+  const hash = await hashToken(token);
+  const row = (await db(`ambassadors?sync_token_hash=eq.${encodeURIComponent(hash)}&select=*`))[0] || null;
+  return row && row.sync_token_expires_at && Date.parse(row.sync_token_expires_at) > Date.now() ? row : null;
+}
+async function saveSync(row: any, url: string, count: number, name: string | null = null) {
+  const syncedAt = nowIso();
+  await db(`ambassadors?slack_id=eq.${encodeURIComponent(row.slack_id)}`, { method: "PATCH", body: JSON.stringify({ profile_url: url, brainly_name: name, brainly_count: count, synced_at: syncedAt, sync_error: null, sync_token_hash: null, sync_token_expires_at: null, updated_at: syncedAt }) });
+  await db("brainly_syncs", { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ slack_id: row.slack_id, profile_url: url, brainly_name: name, brainly_count: count, synced_at: syncedAt }) });
+}
+const periods: Record<string, { days: number; label: string }> = { week: { days: 7, label: "the last 7 days" }, "2 weeks": { days: 14, label: "the last 14 days" }, month: { days: 30, label: "the last 30 days" }, "2 months": { days: 60, label: "the last 60 days" }, "3 months": { days: 90, label: "the last 90 days" } };
+async function progress(days: number) {
+  const end = new Date();
+  const start = new Date(end.getTime() - days * 86400000);
+  const rows = await db(`brainly_syncs?synced_at=lt.${encodeURIComponent(end.toISOString())}&select=*&order=slack_id,synced_at,id&limit=10000`);
+  const grouped = new Map<string, any[]>();
+  for (const row of rows) grouped.set(row.slack_id, [...(grouped.get(row.slack_id) || []), row]);
+  return [...grouped.values()].flatMap((history) => {
+    const current = history.filter((x) => x.synced_at >= start.toISOString());
+    if (!current.length) return [];
+    const baseline = [...history].reverse().find((x) => x.synced_at < start.toISOString());
+    const latest = current[current.length - 1];
+    const first = baseline || current[0];
+    return [{ ...latest, total: Math.max(0, latest.brainly_count - first.brainly_count), has_baseline: Boolean(baseline) }];
+  }).sort((a, b) => b.total - a.total || b.brainly_count - a.brainly_count || a.slack_id.localeCompare(b.slack_id)).slice(0, 15);
+}
+function periodFor(parts: string[]) { return periods[parts.join(" ").toLowerCase()] || null; }
+function ephemeral(text: string) { return { response_type: "ephemeral", text }; }
+async function slackVerify(req: Request, raw: string) {
+  const timestamp = req.headers.get("x-slack-request-timestamp") || "0";
+  if (Math.abs(Date.now() / 1000 - Number(timestamp)) > 300) return false;
+  const base = `v0:${timestamp}:${raw}`;
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(SLACK_SIGNING_SECRET), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const signature = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(base));
+  const expected = `v0=${[...new Uint8Array(signature)].map((b) => b.toString(16).padStart(2, "0")).join("")}`;
+  return expected === req.headers.get("x-slack-signature");
+}
+function tutorialUrl() { return `${PUBLIC_APP_URL}/tutorial`; }
+function syncPage(token: string, expiresAt: string) {
+  const endpoint = `${PUBLIC_APP_URL}/api/sync`;
+  const bookmarklet = `javascript:(async()=>{const t=${JSON.stringify(token)},u=location.href.split('#')[0],m=document.body.innerText.match(/\\banswers\\s+([\\d,]+)/i);if(!m){alert('Could not find an answer count on this Brainly profile.');return}const r=await fetch(${JSON.stringify(endpoint)},{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:t,profileUrl:u,count:Number(m[1].replace(/,/g,''))})});const j=await r.json();alert(j.message||j.error||'Sync complete.')})()`;
+  return `<!doctype html><meta name="viewport" content="width=device-width"><title>Brainly Tracker Sync</title><style>body{font:16px system-ui;max-width:680px;margin:40px auto;padding:0 20px;line-height:1.6}a{display:inline-block;background:#4a154b;color:#fff;padding:12px 18px;border-radius:7px;text-decoration:none;font-weight:700}</style><h1>Sync your Brainly count</h1><p>Drag this button to your bookmarks bar, open your linked Brainly profile, then click the bookmarklet.</p><p><a href="${escapeHtml(bookmarklet)}">Sync to Slack</a></p><p>The helper reads only the visible answer count. It does not collect passwords, cookies, or session credentials.</p><p>This one-time link expires at ${escapeHtml(new Date(expiresAt).toLocaleString())}.</p><p><a href="${escapeHtml(tutorialUrl())}">Read the complete tutorial</a></p>`;
+}
+async function commandResponse(command: Record<string, string>) {
+  const userId = command.user_id;
+  const args = (command.text || "").trim().split(/\s+/).filter(Boolean);
+  const sub = (args[0] || "").toLowerCase();
+  if (sub === "help") return ephemeral(`*Brainly Tracker commands*\n\`/answers link <profile URL>\`\n\`/answers sync\`\n\`/answers week|2 weeks|month|2 months|3 months\`\n\`/answers leaderboard [period]\`\nTutorial: ${tutorialUrl()}`);
+  if (sub === "tutorial") return ephemeral(`Open the Brainly Tracker tutorial: ${tutorialUrl()}`);
+  if (sub === "link") {
+    const url = cleanBrainlyUrl(args[1] || "");
+    await db("ambassadors", { method: "POST", headers: { Prefer: "resolution=merge-duplicates" }, body: JSON.stringify({ slack_id: userId, profile_url: url, updated_at: nowIso() }) });
+    const token = await issueToken(userId);
+    return ephemeral(`Saved your Brainly profile. Open <${PUBLIC_APP_URL}/sync?token=${encodeURIComponent(token.token)}|your one-time sync link>. It expires in 30 minutes.`);
+  }
+  if (sub === "sync") {
+    if (!await userRow(userId)) throw new Error("Link your Brainly profile first with /answers link <profile URL>.");
+    const token = await issueToken(userId);
+    return ephemeral(`Here is your new one-time <${PUBLIC_APP_URL}/sync?token=${encodeURIComponent(token.token)}|Brainly sync link>. It expires in 30 minutes.`);
+  }
+  if (sub === "leaderboard") {
+    const p = periodFor(args.slice(1)) || periods.week;
+    const rows = await progress(p.days);
+    if (!rows.length) return { response_type: "in_channel", text: `No Brainly ambassador has synced a count during ${p.label} yet. Ask ambassadors to use /answers link and /answers sync.` };
+    if (rows.length === 1 && rows[0].slack_id === userId) return { response_type: "in_channel", text: `You are currently the only ambassador with a Brainly sync during ${p.label}. Ask another ambassador to link and sync their profile.` };
+    return { response_type: "in_channel", text: `*Brainly answer progress leaderboard — ${p.label}*\n${rows.map((r, i) => `${i + 1}. ${r.brainly_name ? `*${r.brainly_name}*` : `<@${r.slack_id}>`} — *${r.total.toLocaleString()}* answers in period${r.has_baseline ? "" : " (baseline needed)"}`).join("\n")}\n_Sync at the beginning and end of a period for accurate progress._` };
+  }
+  const p = periodFor(args);
+  if (p) {
+    const rows = await progress(p.days);
+    const row = rows.find((r) => r.slack_id === userId);
+    if (!row) return ephemeral(`You have no Brainly sync during ${p.label}. Use /answers sync, then click the bookmarklet on your Brainly profile.`);
+    return ephemeral(`You made *${row.total.toLocaleString()}* Brainly answers in ${p.label}. Current account count: *${row.brainly_count.toLocaleString()}*.${row.has_baseline ? "" : " Sync again later to measure your actual progress."}`);
+  }
+  const row = await userRow(userId);
+  if (row?.brainly_count !== null && row?.brainly_count !== undefined) return ephemeral(`Your latest synced Brainly count is *${Number(row.brainly_count).toLocaleString()}* answers.`);
+  return ephemeral("No synced Brainly count yet. Use /answers link <public Brainly profile URL>.");
+}
+
+Deno.serve(async (req) => {
+  try {
+    const url = new URL(req.url);
+    if (req.method === "GET" && url.pathname.endsWith("/healthz")) return json({ ok: true });
+    if (req.method === "GET" && url.pathname.endsWith("/tutorial")) return html(`<h1>Brainly Tracker Tutorial</h1><p>In Slack, run <code>/answers link &lt;your public Brainly profile URL&gt;</code>, open the one-time link, drag the Sync to Slack button to your bookmarks bar, and click it on your Brainly profile.</p><p>Use <code>/answers week</code>, <code>/answers 2 weeks</code>, <code>/answers month</code>, <code>/answers 2 months</code>, or <code>/answers 3 months</code> to measure progress. Use <code>/answers leaderboard</code> to compare the team.</p>`);
+    if (req.method === "GET" && url.pathname.endsWith("/sync")) {
+      const row = await rowForToken(url.searchParams.get("token") || "");
+      return row ? html(syncPage(url.searchParams.get("token")!, row.sync_token_expires_at)) : html("This sync link is invalid or expired. Run /answers sync again in Slack.", 410);
+    }
+    if (req.method === "POST" && url.pathname.endsWith("/api/sync")) {
+      const body = await req.json();
+      const row = await rowForToken(body.token);
+      if (!row) return json({ error: "This sync link is invalid or expired. Run /answers sync again in Slack." }, 410, { "Access-Control-Allow-Origin": "*" });
+      const profileUrl = cleanBrainlyUrl(body.profileUrl);
+      if (profileUrl !== row.profile_url) return json({ error: "This profile does not match the profile linked to your Slack account." }, 400, { "Access-Control-Allow-Origin": "*" });
+      if (!Number.isSafeInteger(body.count) || body.count < 0) return json({ error: "The answer count must be a non-negative integer." }, 400, { "Access-Control-Allow-Origin": "*" });
+      await saveSync(row, profileUrl, body.count, typeof body.name === "string" ? body.name.slice(0, 100) : null);
+      return json({ ok: true, message: `Synced ${Number(body.count).toLocaleString()} Brainly answers to Slack.` }, 200, { "Access-Control-Allow-Origin": "*" });
+    }
+    if (req.method === "POST") {
+      const raw = await req.text();
+      if (!await slackVerify(req, raw)) return json({ error: "Invalid Slack signature." }, 401);
+      const params = new URLSearchParams(raw);
+      const command = Object.fromEntries(params.entries());
+      return json(await commandResponse(command));
+    }
+    return json({ error: "Not found" }, 404);
+  } catch (error) {
+    return json(ephemeral(`Could not process that request: ${error instanceof Error ? error.message : "unknown error"}`), 200);
+  }
+});
