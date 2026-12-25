@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Brainly Tracker sync</title>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <main class="shell">
+    <section class="card">
+      <p class="eyebrow">One-time browser sync</p>
+      <h1>Sync your Brainly count</h1>
+      <p>Drag the button below to your bookmarks bar. Then open your linked Brainly profile in this browser and click the bookmarklet.</p>
+      <p id="status">Preparing your private sync button…</p>
+      <p><a id="bookmarklet" class="button" href="#">Sync to Slack</a></p>
+      <p>This link expires after 30 minutes and can be used once. The helper reads only the visible answer count.</p>
+      <p><a href="tutorial.html">Read the tutorial</a></p>
+    </section>
+  </main>
+  <script>
+    const API = 'https://rlyvzozmtnjfnvczojgy.supabase.co/functions/v1/brainly-tracker/api/sync';
+    const token = new URLSearchParams(location.search).get('token');
+    const link = document.getElementById('bookmarklet');
+    const status = document.getElementById('status');
+    if (!token) {
+      status.textContent = 'This sync link is missing its token. Run /answers sync in Slack to create a new one.';
+    } else {
+      const code = `javascript:(async()=>{const t=${JSON.stringify(token)},u=location.href.split('#')[0],m=document.body.innerText.match(/\\banswers\\s+([\\d,]+)/i);if(!m){alert('Could not find an answer count on this Brainly profile.');return}const r=await fetch(${JSON.stringify(API)},{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:t,profileUrl:u,count:Number(m[1].replace(/,/g,''))})});const j=await r.json();alert(j.message||j.error||'Sync complete.')})()`;
+      link.href = code;
+      status.textContent = 'Your private sync button is ready.';
+    }
+  </script>
+</body>
+</html>

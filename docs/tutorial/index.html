@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Brainly Tracker tutorial</title>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <main class="shell">
+    <section class="card">
+      <p class="eyebrow">Brainly Tracker tutorial</p>
+      <h1>Sync your Brainly answer count to Slack</h1>
+      <p class="lead">Brainly Tracker records visible counts from your own public Brainly profile. It does not sign in to Brainly or access private account data.</p>
+      <h2>1. Link your profile</h2>
+      <p>In Slack, run:</p>
+      <pre><code>/answers link https://brainly.ph/app/profile/44277290</code></pre>
+      <p>Replace the example URL with your own public Brainly profile URL. Slack returns a private, one-time sync link.</p>
+      <h2>2. Add the browser sync button</h2>
+      <p>Open the one-time link. Drag <strong>Sync to Slack</strong> to your browser bookmarks bar. Keep the same browser window open.</p>
+      <h2>3. Sync your visible count</h2>
+      <p>Open the linked Brainly profile and click the bookmarklet. It reads the visible answer count and sends the profile URL and count to the tracker. The link expires after 30 minutes and is cleared after a successful sync.</p>
+      <h2>4. Check progress</h2>
+      <ul>
+        <li><code>/answers</code> — latest lifetime count.</li>
+        <li><code>/answers week</code> — last 7 days.</li>
+        <li><code>/answers 2 weeks</code> — last 14 days.</li>
+        <li><code>/answers month</code> — last 30 days.</li>
+        <li><code>/answers 2 months</code> — last 60 days.</li>
+        <li><code>/answers 3 months</code> — last 90 days.</li>
+        <li><code>/answers leaderboard 2 weeks</code> — team progress in-channel.</li>
+      </ul>
+      <h2>Privacy and safety</h2>
+      <p>The browser helper does not request or store Brainly passwords, cookies, session tokens, or private credentials. Sync from your own public profile and never share your one-time link.</p>
+      <p><a href="index.html">Back to Brainly Tracker</a></p>
+    </section>
+  </main>
+</body>
+</html>
