@@ -8,6 +8,7 @@ on:
 jobs:
   sync:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -18,13 +19,30 @@ jobs:
         run: npm ci
       - name: Install Playwright browser
         run: npx playwright install --with-deps chromium
+      - name: Ensure virtual display for headed browser
+        run: |
+          set -euo pipefail
+          if ! command -v xvfb-run >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y xvfb
+          fi
+          xvfb-run -a true
       - name: Parse saved Brainly profiles and activities
         env:
           SUPABASE_URL: https://rlyvzozmtnjfnvczojgy.supabase.co
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          BRAINLY_HEADED: "1"
         run: |
           set -euo pipefail
-          node scripts/brainly-playwright-sync.mjs
+          xvfb-run -a -s "-screen 0 1440x1000x24" node scripts/brainly-playwright-sync.mjs
+      - name: Upload Brainly failure screenshots
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: brainly-failure-screenshots
+          path: /tmp/brainly-failed-*.png
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Send mobile sync reminders
         env:
           AUTO_SYNC_SECRET: ${{ secrets.AUTO_SYNC_SECRET }}
