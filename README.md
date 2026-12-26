@@ -1,6 +1,6 @@
 # Brainly Tracker
 
-Brainly Tracker is a Slack app for Brainly ambassadors. Each ambassador links a public Brainly profile, and a scheduled GitHub Actions Playwright worker opens the profile, clicks “Show more” when available, reads the account answer total, and stores dated answer activity. The team can compare answers made during the last 7, 14, 30, 60, or 90 days instead of seeing only a lifetime account total.
+Brainly Tracker is a Slack app for Brainly ambassadors. Each ambassador links a public Brainly profile, and a scheduled GitHub Actions Playwright worker opens the profile, clicks “Load more” when available, reads the account answer total, and stores dated answer activity. The team can compare answers made during the last 7, 14, 30, 60, or 90 days instead of seeing only a lifetime account total.
 
 The server-side parser reads only the public profile response. It recognizes Brainly's profile statistics layout, including the `Answers` value shown as `18.9K`, and prefers exact embedded answer data when available. It does not collect passwords, cookies, session tokens, or private credentials, and it does not bypass CAPTCHAs, rate limits, or anti-bot controls.
 
@@ -98,7 +98,7 @@ POST /functions/v1/brainly-tracker/api/reminders
 POST /functions/v1/brainly-tracker
 ```
 
-The GitHub Pages site contains the rendered pages in `docs/`. Set `PUBLIC_APP_URL` to the final GitHub Pages URL after enabling Pages. The Playwright worker prefers exact embedded data and falls back to the visible `Answers` statistic, converting compact values such as `18.9K` to `18,900` and marking that result approximate. It also parses public dated activity after expanding “Show more” controls. Profiles blocked by CAPTCHA or anti-bot controls are recorded with a sync error instead of bypassing the protection.
+The GitHub Pages site contains the rendered pages in `docs/`. Set `PUBLIC_APP_URL` to the final GitHub Pages URL after enabling Pages. The Playwright worker prefers exact embedded data and falls back to the visible `Answers` statistic, converting compact values such as `18.9K` to `18,900` and marking that result approximate. It also parses public dated activity after expanding “Load more” controls. Profiles blocked by CAPTCHA or anti-bot controls are recorded with a sync error instead of bypassing the protection.
 
 ### Enable automatic syncing
 
@@ -116,7 +116,7 @@ The GitHub Pages site contains the rendered pages in `docs/`. Set `PUBLIC_APP_UR
    ```
 
 2. The scheduled worker automatically attempts to sync the saved public profile every six hours.
-3. The worker clicks “Show more” and records public dated activity when Brainly allows access.
+3. The worker clicks “Load more” and records public dated activity when Brainly allows access.
 4. If Brainly blocks the browser with a human-verification challenge, the worker records the error and does not bypass it; the reminder workflow may notify the ambassador.
 5. Run `/answers week` to see your parsed activity during the last 7 days.
 6. Run `/answers leaderboard 2 weeks` to publish team progress during the last 14 days.
@@ -150,6 +150,6 @@ The health check returns `{ "ok": true }`. A sync request without a valid token 
 
 `ambassadors` stores the Slack user, profile URL, latest count, sync timestamp, and compatibility token fields. `brainly_activities` stores deduplicated public dated answer activity and powers period calculations. `brainly_syncs` and `answer_logs` remain for compatibility with older deployments. Supabase Row Level Security is enabled on these tables, and only the server-side service-role key accesses them from the Edge Function.
 
-Period totals count dated activity records parsed from the public profile during the selected period. The worker may not capture all activity when Brainly blocks access, omits older cards, or a “Show more” control remains unavailable; the app reports no activity rather than inventing a manual count.
+Period totals count dated activity records parsed from the public profile during the selected period. The worker may not capture all activity when Brainly blocks access, omits older cards, or a “Load more” control remains unavailable; the app reports no activity rather than inventing a manual count.
 
 See [SECURITY.md](SECURITY.md) for private vulnerability reporting and operational guidance. This project is released under the [MIT License](LICENSE).

@@ -32,16 +32,24 @@ function cleanBrainlyUrl(value: string) {
 const COMPACT_UNITS: Record<string, number> = { K: 1_000, M: 1_000_000, B: 1_000_000_000 };
 function decodeEntities(value: string) { return value.replace(/&nbsp;|&#160;/gi, " ").replace(/&amp;/gi, "&").replace(/&quot;/gi, '"').replace(/&#39;|&apos;/gi, "'").replace(/&lt;/gi, "<").replace(/&gt;/gi, ">"); }
 function compactToNumber(raw: string, unit = "") { const number = Number(raw.replace(/\s/g, "").replace(/,/g, "")); return Number.isFinite(number) ? Math.round(number * (COMPACT_UNITS[unit.toUpperCase()] || 1)) : null; }
+const COUNT_PATTERN = String.raw`(\d{1,3}(?:[,\s]\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)\s*([KMB])?`;
 function parseBrainlyAnswerCount(source: string) {
+  const text = String(source || "");
+  const fromMatch = (match: RegExpMatchArray | null, src: string) => {
+    if (!match) return null;
+    const count = compactToNumber(match[1], match[2] || "");
+    return count === null ? null : { count, approximate: Boolean(match[2]), source: src };
+  };
+  const tabParsed = fromMatch(text.match(new RegExp(`data-testid=["']profile_page_answers_tab["'][^>]*>\\s*answers\\s+${COUNT_PATTERN}`, "i")), "profile-tab");
+  if (tabParsed) return tabParsed;
   for (const pattern of [/["'](?:answersCount|answerCount|totalAnswers)["']\s*:\s*["']?(\d+)/i, /(?:answersCount|answerCount|totalAnswers)\s*[:=]\s*["']?(\d+)/i]) {
-    const match = source.match(pattern);
+    const match = text.match(pattern);
     if (match) return { count: Number(match[1]), approximate: false, source: "embedded-data" };
   }
-  const visible = decodeEntities(source.replace(/<script[\s\S]*?<\/script>/gi, " ").replace(/<style[\s\S]*?<\/style>/gi, " ").replace(/<[^>]+>/g, " ")).replace(/\u00a0/g, " ").replace(/\s+/g, " ");
-  const match = visible.match(/\bAnswers\b\s*[:\-]?\s*([\d][\d,\. ]*)\s*([KMB])?\b/i) || visible.match(/([\d][\d,\. ]*)\s*([KMB])?\s*\bAnswers\b/i);
-  if (!match) return null;
-  const count = compactToNumber(match[1], match[2] || "");
-  return count === null ? null : { count, approximate: Boolean(match[2]), source: "visible-profile-stats" };
+  const sidebarParsed = fromMatch(text.match(new RegExp(`data-testid=["']user_info_stats_item["'][\\s\\S]*?<h2[^>]*>\\s*answers\\s*<\\/h2>[\\s\\S]*?data-testid=["']user_info_stats_item_count["'][^>]*>\\s*${COUNT_PATTERN}`, "i")), "visible-profile-stats");
+  if (sidebarParsed) return sidebarParsed;
+  const visible = decodeEntities(text.replace(/<script[\s\S]*?<\/script>/gi, " ").replace(/<style[\s\S]*?<\/style>/gi, " ").replace(/<[^>]+>/g, " ")).replace(/\u00a0/g, " ").replace(/\s+/g, " ");
+  return fromMatch(visible.match(new RegExp(`\\banswers\\b\\s*[:\\-]?\\s*${COUNT_PATTERN}`, "i")), "visible-profile-stats");
 }
 async function fetchBrainlyCount(profileUrl: string) {
   const response = await fetch(profileUrl, { headers: { Accept: "text/html,application/xhtml+xml", "User-Agent": "BrainlyTracker/1.0 (public-profile-sync)" } });
@@ -106,7 +114,7 @@ async function sendReminders() {
     try {
       const token = await issueToken(row.slack_id);
       const link = `${PUBLIC_APP_URL}/sync?token=${encodeURIComponent(token.token)}`;
-      await sendSlackMessage(row.slack_id, `Your Brainly profile is due for an automatic activity sync. The GitHub Actions browser worker will open the public profile, click Show more, and parse dated answers when Brainly allows access. If a human-verification block is present, the worker records it without bypassing the protection.`);
+      await sendSlackMessage(row.slack_id, `Your Brainly profile is due for an automatic activity sync. The GitHub Actions browser worker will open the public profile, click Load more, and parse dated answers when Brainly allows access. If a human-verification block is present, the worker records it without bypassing the protection.`);
       await db(`ambassadors?slack_id=eq.${encodeURIComponent(row.slack_id)}`, { method: "PATCH", body: JSON.stringify({ last_reminder_at: nowIso(), updated_at: nowIso() }) });
       results.push({ slack_id: row.slack_id, reminded: true });
     } catch (error) {
@@ -152,7 +160,7 @@ async function commandResponse(command: Record<string, string>) {
   if (sub === "link") {
     const url = cleanBrainlyUrl(args[1] || "");
     await db("ambassadors", { method: "POST", headers: { Prefer: "resolution=merge-duplicates" }, body: JSON.stringify({ slack_id: userId, profile_url: url, updated_at: nowIso() }) });
-    return ephemeral(`Saved your Brainly profile. The automatic browser worker will open the public profile, click Show more, parse dated answers, and update your period counts.`);
+    return ephemeral(`Saved your Brainly profile. The automatic browser worker will open the public profile, click Load more, parse dated answers, and update your period counts.`);
   }
   if (sub === "sync") {
     if (!await userRow(userId)) throw new Error("Link your Brainly profile first with /answers link <profile URL>.");
@@ -190,8 +198,8 @@ Deno.serve(async (req) => {
       if (!AUTO_SYNC_SECRET || req.headers.get("x-auto-sync-secret") !== AUTO_SYNC_SECRET) return json({ error: "Unauthorized reminder request." }, 401);
       return json(await sendReminders());
     }
-    if (req.method === "GET" && (url.pathname === "/functions/v1/brainly-tracker" || url.pathname.endsWith("/brainly-tracker/"))) return html(`<!doctype html><meta name="viewport" content="width=device-width"><title>Brainly Tracker</title><style>body{font:16px system-ui;background:#f6f4f8;color:#241b24;margin:0;line-height:1.6}.wrap{max-width:820px;margin:0 auto;padding:48px 22px}.card{background:white;border-radius:18px;padding:28px 30px;box-shadow:0 8px 30px #241b2418}h1{margin-top:0;color:#4a154b}h2{margin-bottom:8px}code{background:#f0ebf1;padding:3px 6px;border-radius:5px}a{color:#4a154b;font-weight:700}</style><div class="wrap"><div class="card"><h1>Brainly Tracker</h1><p>Track parsed Brainly answer activity with your ambassador team in Slack.</p><h2>Quick start</h2><ol><li>Run <code>/answers link &lt;your public Brainly profile URL&gt;</code> in Slack.</li><li>Wait for the scheduled GitHub Actions browser worker.</li><li>The worker opens the public profile, clicks Show more, and records dated answered activity when available.</li></ol><p>Use <code>/answers week</code>, <code>/answers month</code>, or <code>/answers leaderboard</code> to view period activity.</p><p><a href="${escapeHtml(`${PUBLIC_APP_URL}/tutorial`)}">Read the full tutorial</a></p></div></div>`);
-    if (req.method === "GET" && url.pathname.endsWith("/tutorial")) return html(`<!doctype html><meta name="viewport" content="width=device-width"><title>Brainly Tracker Tutorial</title><style>body{font:16px system-ui;background:#f6f4f8;color:#241b24;margin:0;line-height:1.6}.wrap{max-width:820px;margin:0 auto;padding:48px 22px}.card{background:white;border-radius:18px;padding:28px 30px;box-shadow:0 8px 30px #241b2418}h1{margin-top:0;color:#4a154b}h2{margin-top:28px}code{background:#f0ebf1;padding:3px 6px;border-radius:5px}a{color:#4a154b;font-weight:700}</style><div class="wrap"><div class="card"><h1>Brainly Tracker tutorial</h1><p>Brainly Tracker uses a scheduled Playwright browser worker to read public profile statistics and dated answered activity.</p><h2>1. Link your profile</h2><p>In Slack, run <code>/answers link &lt;your public Brainly profile URL&gt;</code>.</p><h2>2. Let the worker parse activity</h2><p>Every six hours, GitHub Actions opens saved public profiles, clicks <b>Show more</b> when available, reads the Answers total, and stores dated activity. No manual answer count is accepted.</p><h2>3. Check your progress</h2><p>Use <code>/answers week</code>, <code>/answers 2 weeks</code>, <code>/answers month</code>, <code>/answers 2 months</code>, or <code>/answers 3 months</code>. Use <code>/answers leaderboard</code> to compare the team.</p><h2>Privacy and limits</h2><p>The worker does not request Brainly passwords, cookies, or session tokens. CAPTCHA and human-verification challenges are recorded as errors and are never bypassed.</p><p><a href="${escapeHtml(PUBLIC_APP_URL)}">Back to dashboard</a></p></div></div>`);
+    if (req.method === "GET" && (url.pathname === "/functions/v1/brainly-tracker" || url.pathname.endsWith("/brainly-tracker/"))) return html(`<!doctype html><meta name="viewport" content="width=device-width"><title>Brainly Tracker</title><style>body{font:16px system-ui;background:#f6f4f8;color:#241b24;margin:0;line-height:1.6}.wrap{max-width:820px;margin:0 auto;padding:48px 22px}.card{background:white;border-radius:18px;padding:28px 30px;box-shadow:0 8px 30px #241b2418}h1{margin-top:0;color:#4a154b}h2{margin-bottom:8px}code{background:#f0ebf1;padding:3px 6px;border-radius:5px}a{color:#4a154b;font-weight:700}</style><div class="wrap"><div class="card"><h1>Brainly Tracker</h1><p>Track parsed Brainly answer activity with your ambassador team in Slack.</p><h2>Quick start</h2><ol><li>Run <code>/answers link &lt;your public Brainly profile URL&gt;</code> in Slack.</li><li>Wait for the scheduled GitHub Actions browser worker.</li><li>The worker opens the public profile, clicks Load more, and records dated answered activity when available.</li></ol><p>Use <code>/answers week</code>, <code>/answers month</code>, or <code>/answers leaderboard</code> to view period activity.</p><p><a href="${escapeHtml(`${PUBLIC_APP_URL}/tutorial`)}">Read the full tutorial</a></p></div></div>`);
+    if (req.method === "GET" && url.pathname.endsWith("/tutorial")) return html(`<!doctype html><meta name="viewport" content="width=device-width"><title>Brainly Tracker Tutorial</title><style>body{font:16px system-ui;background:#f6f4f8;color:#241b24;margin:0;line-height:1.6}.wrap{max-width:820px;margin:0 auto;padding:48px 22px}.card{background:white;border-radius:18px;padding:28px 30px;box-shadow:0 8px 30px #241b2418}h1{margin-top:0;color:#4a154b}h2{margin-top:28px}code{background:#f0ebf1;padding:3px 6px;border-radius:5px}a{color:#4a154b;font-weight:700}</style><div class="wrap"><div class="card"><h1>Brainly Tracker tutorial</h1><p>Brainly Tracker uses a scheduled Playwright browser worker to read public profile statistics and dated answered activity.</p><h2>1. Link your profile</h2><p>In Slack, run <code>/answers link &lt;your public Brainly profile URL&gt;</code>.</p><h2>2. Let the worker parse activity</h2><p>Every six hours, GitHub Actions opens saved public profiles, clicks <b>Load more</b> when available, reads the Answers total, and stores dated activity. No manual answer count is accepted.</p><h2>3. Check your progress</h2><p>Use <code>/answers week</code>, <code>/answers 2 weeks</code>, <code>/answers month</code>, <code>/answers 2 months</code>, or <code>/answers 3 months</code>. Use <code>/answers leaderboard</code> to compare the team.</p><h2>Privacy and limits</h2><p>The worker does not request Brainly passwords, cookies, or session tokens. CAPTCHA and human-verification challenges are recorded as errors and are never bypassed.</p><p><a href="${escapeHtml(PUBLIC_APP_URL)}">Back to dashboard</a></p></div></div>`);
     if (req.method === "GET" && url.pathname.endsWith("/sync")) {
       const row = await rowForToken(url.searchParams.get("token") || "");
       return row ? html(syncPage(url.searchParams.get("token")!, row.sync_token_expires_at)) : html("This sync link is invalid or expired. Run /answers sync again in Slack.", 410);
