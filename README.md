@@ -99,6 +99,16 @@ POST /functions/v1/brainly-tracker
 
 The GitHub Pages site contains the rendered pages in `docs/`. Set `PUBLIC_APP_URL` to the final GitHub Pages URL after enabling Pages. The Playwright worker prefers exact embedded data and falls back to the visible `Answers` statistic, converting compact values such as `18.9K` to `18,900` and marking that result approximate. It also parses public dated activity after expanding “Load more” controls. Profiles blocked by CAPTCHA or anti-bot controls are recorded with a sync error instead of bypassing the protection.
 
+### Deploy the Edge Function (GitHub Actions)
+
+The workflow in `.github/workflows/deploy-edge-function.yml` deploys `supabase/functions/brainly-tracker/index.ts` exactly as committed, so the live function always matches the repo. It is manual-trigger only (Actions tab → **Deploy Edge Function** → Run workflow) and keeps JWT verification off (`--no-verify-jwt`), matching the Slack-signature auth described above.
+
+One-time setup:
+
+1. Create a personal access token at <https://supabase.com/dashboard/account/tokens>. Never commit it or paste it into chat.
+2. In GitHub, open **Settings → Secrets and variables → Actions → New repository secret**, name it `SUPABASE_ACCESS_TOKEN`, and paste the token.
+3. Run the workflow once from the Actions tab. It deploys the function and then checks `/healthz`; a failed run leaves the previous live version untouched.
+
 ### Enable automatic syncing
 
 1. In Supabase Edge Function secrets, create `AUTO_SYNC_SECRET` with a long random value.
