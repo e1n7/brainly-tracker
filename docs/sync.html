@@ -9,27 +9,54 @@
 <body>
   <main class="shell">
     <section class="card">
-      <p class="eyebrow">One-time browser sync</p>
+      <p class="eyebrow">Human-assisted mobile sync</p>
       <h1>Sync your Brainly count</h1>
-      <p>Drag the button below to your bookmarks bar. Then open your linked Brainly profile in this browser and click the bookmarklet.</p>
-      <p id="status">Preparing your private sync button…</p>
-      <p><a id="bookmarklet" class="button" href="#">Sync to Slack</a></p>
-      <p>This link expires after 30 minutes and can be used once. The helper reads only the visible answer count.</p>
+      <p>Open your public Brainly profile, complete any “Are you human?” check, and read the number under <strong>Answers</strong>.</p>
+      <ol>
+        <li><a class="button" href="https://brainly.ph" target="_blank" rel="noopener">Open Brainly</a></li>
+        <li>Return here and enter the visible profile URL and answer count.</li>
+        <li>Tap <strong>Send to Slack</strong>.</li>
+      </ol>
+      <form id="sync-form">
+        <label for="profile-url">Public Brainly profile URL</label>
+        <input id="profile-url" type="url" placeholder="https://brainly.ph/app/profile/44277290" required>
+        <label for="count">Visible Answers count</label>
+        <input id="count" inputmode="decimal" placeholder="18.9K or 18,858" required>
+        <button class="button" type="submit">Send to Slack</button>
+      </form>
+      <p id="status" role="status"></p>
+      <p>This page sends only the public profile URL and visible answer count. It never requests Brainly passwords, cookies, or session tokens.</p>
       <p><a href="tutorial.html">Read the tutorial</a></p>
     </section>
   </main>
   <script>
     const API = 'https://rlyvzozmtnjfnvczojgy.supabase.co/functions/v1/brainly-tracker/api/sync';
     const token = new URLSearchParams(location.search).get('token');
-    const link = document.getElementById('bookmarklet');
+    const form = document.getElementById('sync-form');
     const status = document.getElementById('status');
+    const units = { k: 1000, m: 1000000, b: 1000000000 };
+    function parseCount(value) {
+      const match = value.trim().replace(/,/g, '').match(/^(\d+(?:\.\d+)?)\s*([kmb])?$/i);
+      if (!match) return null;
+      const count = Number(match[1]) * (units[(match[2] || '').toLowerCase()] || 1);
+      return Number.isSafeInteger(Math.round(count)) ? Math.round(count) : null;
+    }
     if (!token) {
       status.textContent = 'This sync link is missing its token. Run /answers sync in Slack to create a new one.';
-    } else {
-      const code = `javascript:(async()=>{const t=${JSON.stringify(token)},u=location.href.split('#')[0],s=((document.body&&document.body.innerText)||document.documentElement.textContent||'').replace(/\\u00a0/g,' ').replace(/\\s+/g,' '),m=s.match(/(?:\\banswers\\b[^\\d]{0,24}([\\d][\\d,\\. ]*)|([\\d][\\d,\\. ]*)[^\\d]{0,24}\\banswers\\b)/i),f=s.match(/\\b\\d{1,3}(?:[,. ]\\d{3})+\\b|\\b\\d{4,}\\b/),raw=m?(m[1]||m[2]):f&&f[0];if(!raw){alert('Could not find an answer count on this Brainly profile. Please wait for the profile to finish loading, then try again.');return}const c=Number(raw.replace(/[ ,.]/g,''));if(!Number.isSafeInteger(c)){alert('The detected Brainly answer count was invalid.');return}const r=await fetch(${JSON.stringify(API)},{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:t,profileUrl:u,count:c})});const j=await r.json();alert(j.message||j.error||'Sync complete.')})()`;
-      link.href = code;
-      status.textContent = 'Your private sync button is ready.';
+      form.hidden = true;
     }
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const count = parseCount(document.getElementById('count').value);
+      if (count === null) { status.textContent = 'Enter a count such as 18.9K or 18,858.'; return; }
+      status.textContent = 'Sending your count…';
+      try {
+        const response = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token, profileUrl: document.getElementById('profile-url').value.trim(), count }) });
+        const result = await response.json();
+        status.textContent = result.message || result.error || 'Sync complete.';
+        if (response.ok) form.querySelector('button').disabled = true;
+      } catch { status.textContent = 'Could not reach Brainly Tracker. Try again in a moment.'; }
+    });
   </script>
 </body>
 </html>

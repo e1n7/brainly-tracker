@@ -15,12 +15,10 @@
       <h2>1. Link your profile</h2>
       <p>In Slack, run:</p>
       <pre><code>/answers link https://brainly.ph/app/profile/44277290</code></pre>
-      <p>Replace the example URL with your own public Brainly profile URL. Slack returns a private, one-time sync link.</p>
-      <h2>2. Add the browser sync button</h2>
-      <p>Open the one-time link. Drag <strong>Sync to Slack</strong> to your browser bookmarks bar. Keep the same browser window open.</p>
-      <h2>3. Sync your visible count</h2>
-      <p>Open the linked Brainly profile and click the bookmarklet. It reads the visible answer count and sends the profile URL and count to the tracker. The link expires after 30 minutes and is cleared after a successful sync.</p>
-      <h2>4. Check progress</h2>
+      <p>Replace the example URL with your own public Brainly profile URL. The server automatically checks public profiles every six hours.</p>
+      <h2>2. Complete a mobile sync when reminded</h2>
+      <p>If Brainly asks “Are you human?”, open Brainly from your Slack reminder, complete the check, and read the value under <strong>Answers</strong>. Open the private mobile sync link from Slack, enter the profile URL and count (for example <code>18.9K</code>), then tap <strong>Send to Slack</strong>.</p>
+      <h2>3. Check progress</h2>
       <ul>
         <li><code>/answers</code> — latest lifetime count.</li>
         <li><code>/answers week</code> — last 7 days.</li>
@@ -31,7 +29,7 @@
         <li><code>/answers leaderboard 2 weeks</code> — team progress in-channel.</li>
       </ul>
       <h2>Privacy and safety</h2>
-      <p>The browser helper does not request or store Brainly passwords, cookies, session tokens, or private credentials. Sync from your own public profile and never share your one-time link.</p>
+      <p>Brainly Tracker does not request or store Brainly passwords, cookies, session tokens, or private credentials. It reads only the public profile URL and the visible Answers count. Never share your one-time sync link.</p>
       <p><a href="index.html">Back to Brainly Tracker</a></p>
     </section>
   </main>

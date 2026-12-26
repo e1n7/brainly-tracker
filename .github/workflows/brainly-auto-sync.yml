@@ -19,3 +19,13 @@ jobs:
             -H "x-auto-sync-secret: ${AUTO_SYNC_SECRET}" \
             -H "Content-Type: application/json" \
             "https://rlyvzozmtnjfnvczojgy.supabase.co/functions/v1/brainly-tracker/api/auto-sync"
+      - name: Send mobile sync reminders
+        env:
+          AUTO_SYNC_SECRET: ${{ secrets.AUTO_SYNC_SECRET }}
+        run: |
+          set -euo pipefail
+          curl --fail-with-body --retry 3 \
+            -X POST \
+            -H "x-auto-sync-secret: ${AUTO_SYNC_SECRET}" \
+            -H "Content-Type: application/json" \
+            "https://rlyvzozmtnjfnvczojgy.supabase.co/functions/v1/brainly-tracker/api/reminders"

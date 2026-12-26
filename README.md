@@ -26,7 +26,8 @@ The free deployment uses Supabase for the backend and GitHub Pages for the stati
 - **GitHub Pages** serves the rendered dashboard, tutorial, and one-time browser sync page. Supabase's default function domain rewrites HTML responses to plain text, so these static pages avoid that limitation.
 - **Slack HTTP slash commands** send signed requests directly to the Edge Function.
 - **GitHub Actions** triggers the protected automatic-sync endpoint every six hours.
-- **The bookmarklet** remains only as a fallback when Brainly blocks a server-side profile request.
+- **GitHub Actions** also triggers protected reminder messages every six hours, rate-limited to once per day per ambassador.
+- **The mobile sync page** lets an ambassador complete Brainly's human check and submit the visible count without a bookmarklet.
 
 The live function is named `brainly-tracker`. Its base URL is:
 
@@ -94,6 +95,7 @@ GET  /functions/v1/brainly-tracker/tutorial
 GET  /functions/v1/brainly-tracker/sync?token=...
 POST /functions/v1/brainly-tracker/api/sync
 POST /functions/v1/brainly-tracker/api/auto-sync
+POST /functions/v1/brainly-tracker/api/reminders
 POST /functions/v1/brainly-tracker
 ```
 
@@ -115,9 +117,10 @@ The GitHub Pages site contains the rendered pages in `docs/`. Set `PUBLIC_APP_UR
    ```
 
 2. The scheduled worker automatically attempts to sync the saved public profile every six hours.
-3. Run `/answers week` to see your progress during the last 7 days.
-4. Run `/answers leaderboard 2 weeks` to publish team progress during the last 14 days.
-5. If the worker reports that Brainly blocked the profile request, use the optional browser sync page as a fallback.
+3. If Brainly blocks the server request, the reminder workflow sends a Slack DM when your count is due.
+4. Open the mobile sync page, complete any Brainly human check, read the value under **Answers**, and submit it.
+5. Run `/answers week` to see your progress during the last 7 days.
+6. Run `/answers leaderboard 2 weeks` to publish team progress during the last 14 days.
 
 The server accesses only the public profile URL. It never signs in to Brainly or accesses private account data.
 
