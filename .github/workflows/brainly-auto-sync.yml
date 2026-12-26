@@ -9,16 +9,22 @@ jobs:
   sync:
     runs-on: ubuntu-latest
     steps:
-      - name: Sync saved Brainly profiles
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Install Playwright browser
+        run: npx playwright install --with-deps chromium
+      - name: Parse saved Brainly profiles and activities
         env:
-          AUTO_SYNC_SECRET: ${{ secrets.AUTO_SYNC_SECRET }}
+          SUPABASE_URL: https://rlyvzozmtnjfnvczojgy.supabase.co
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: |
           set -euo pipefail
-          curl --fail-with-body --retry 3 \
-            -X POST \
-            -H "x-auto-sync-secret: ${AUTO_SYNC_SECRET}" \
-            -H "Content-Type: application/json" \
-            "https://rlyvzozmtnjfnvczojgy.supabase.co/functions/v1/brainly-tracker/api/auto-sync"
+          node scripts/brainly-playwright-sync.mjs
       - name: Send mobile sync reminders
         env:
           AUTO_SYNC_SECRET: ${{ secrets.AUTO_SYNC_SECRET }}

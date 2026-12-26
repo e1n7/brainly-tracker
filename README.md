@@ -1,33 +1,32 @@
 # Brainly Tracker
 
-Brainly Tracker is a Slack app for Brainly ambassadors. Each ambassador links a public Brainly profile, and a scheduled server-side worker reads the profile's answer count and stores historical snapshots. The team can compare answers made during the last 7, 14, 30, 60, or 90 days instead of seeing only a lifetime account total.
+Brainly Tracker is a Slack app for Brainly ambassadors. Each ambassador links a public Brainly profile, and a scheduled GitHub Actions Playwright worker opens the profile, clicks “Show more” when available, reads the account answer total, and stores dated answer activity. The team can compare answers made during the last 7, 14, 30, 60, or 90 days instead of seeing only a lifetime account total.
 
 The server-side parser reads only the public profile response. It recognizes Brainly's profile statistics layout, including the `Answers` value shown as `18.9K`, and prefers exact embedded answer data when available. It does not collect passwords, cookies, session tokens, or private credentials, and it does not bypass CAPTCHAs, rate limits, or anti-bot controls.
 
 ## Features
 
-- `/answers link <url>` saves a Brainly profile and creates a one-time sync link.
+- `/answers link <url>` saves a public Brainly profile for automatic parsing.
 - `/answers tutorial` returns the public step-by-step usage guide.
 - A protected automatic-sync endpoint fetches saved public profiles on a schedule.
 - `/answers` shows the latest synced Brainly count.
-- `/answers sync` creates a fresh 30-minute sync link.
+- `/answers sync` confirms that the saved profile is queued for the next automatic browser sync.
 - `/answers week|2 weeks|month|2 months|3 months` shows progress for that period.
 - `/answers leaderboard [week|2 weeks|month|2 months|3 months]` posts period progress in-channel.
-- Historical sync snapshots are retained for period calculations.
-- One-time tokens are hashed in Supabase Postgres and expire after 30 minutes.
-- Manual `/answers add <n>` and `/answers set-today <n>` remain available in the legacy Node runtime as a fallback.
+- Dated records in `brainly_activities` power period calculations and leaderboards.
+- Legacy token and manual-count tables remain for compatibility, but the Slack profile-link flow does not accept manual counts.
 
 ## Architecture
 
 The free deployment uses Supabase for the backend and GitHub Pages for the static web pages:
 
-- **Supabase Postgres** stores ambassadors, sync snapshots, and legacy answer logs.
+- **Supabase Postgres** stores ambassadors, dated Brainly activities, compatibility snapshots, and legacy answer logs.
 - **Supabase Edge Functions** serve the sync API and Slack slash command.
 - **GitHub Pages** serves the rendered dashboard, tutorial, and one-time browser sync page. Supabase's default function domain rewrites HTML responses to plain text, so these static pages avoid that limitation.
 - **Slack HTTP slash commands** send signed requests directly to the Edge Function.
-- **GitHub Actions** triggers the protected automatic-sync endpoint every six hours.
+- **GitHub Actions** installs Chromium and runs `scripts/brainly-playwright-sync.mjs` every six hours with the Supabase service-role secret.
 - **GitHub Actions** also triggers protected reminder messages every six hours, rate-limited to once per day per ambassador.
-- **The mobile sync page** lets an ambassador complete Brainly's human check and submit the visible count without a bookmarklet.
+- **The sync page** explains the automatic worker and does not accept arbitrary manual counts.
 
 The live function is named `brainly-tracker`. Its base URL is:
 
@@ -99,14 +98,14 @@ POST /functions/v1/brainly-tracker/api/reminders
 POST /functions/v1/brainly-tracker
 ```
 
-The GitHub Pages site contains the rendered pages in `docs/`. Set `PUBLIC_APP_URL` to the final GitHub Pages URL after enabling Pages. Automatic sync is performed by the protected `/api/auto-sync` endpoint; it fetches each saved public profile and writes a historical snapshot. The profile parser prefers exact embedded data and falls back to the visible `Answers` statistic, converting compact values such as `18.9K` to `18,900` and marking that result approximate in the endpoint response. Profiles blocked by CAPTCHA or anti-bot controls are recorded with a sync error instead of bypassing the protection.
+The GitHub Pages site contains the rendered pages in `docs/`. Set `PUBLIC_APP_URL` to the final GitHub Pages URL after enabling Pages. The Playwright worker prefers exact embedded data and falls back to the visible `Answers` statistic, converting compact values such as `18.9K` to `18,900` and marking that result approximate. It also parses public dated activity after expanding “Show more” controls. Profiles blocked by CAPTCHA or anti-bot controls are recorded with a sync error instead of bypassing the protection.
 
 ### Enable automatic syncing
 
 1. In Supabase Edge Function secrets, create `AUTO_SYNC_SECRET` with a long random value.
 2. In GitHub, open **Settings → Secrets and variables → Actions → New repository secret**.
-3. Create a GitHub Actions secret named `AUTO_SYNC_SECRET` with the exact same value. Do not commit it or paste it into Slack.
-4. The workflow in `.github/workflows/brainly-auto-sync.yml` runs every six hours and can also be started manually from the **Actions** tab.
+3. Create `AUTO_SYNC_SECRET` with the exact same value, and create `SUPABASE_SERVICE_ROLE_KEY` with the project service-role key. Do not commit either value or paste them into Slack.
+4. The workflow in `.github/workflows/brainly-auto-sync.yml` runs every six hours, installs Chromium, parses profiles and activities, then sends reminders. It can also be started manually from the **Actions** tab.
 
 ## Ambassador workflow
 
@@ -117,18 +116,18 @@ The GitHub Pages site contains the rendered pages in `docs/`. Set `PUBLIC_APP_UR
    ```
 
 2. The scheduled worker automatically attempts to sync the saved public profile every six hours.
-3. If Brainly blocks the server request, the reminder workflow sends a Slack DM when your count is due.
-4. Open the mobile sync page, complete any Brainly human check, read the value under **Answers**, and submit it.
-5. Run `/answers week` to see your progress during the last 7 days.
+3. The worker clicks “Show more” and records public dated activity when Brainly allows access.
+4. If Brainly blocks the browser with a human-verification challenge, the worker records the error and does not bypass it; the reminder workflow may notify the ambassador.
+5. Run `/answers week` to see your parsed activity during the last 7 days.
 6. Run `/answers leaderboard 2 weeks` to publish team progress during the last 14 days.
 
 The server accesses only the public profile URL. It never signs in to Brainly or accesses private account data.
 
 ## Commands
 
-- `/answers tutorial` — open the complete browser-sync and leaderboard tutorial.
-- `/answers link <profile URL>` — save a public Brainly profile and create a sync link.
-- `/answers sync` — create a fresh one-time sync link.
+- `/answers tutorial` — open the complete automatic-sync and leaderboard tutorial.
+- `/answers link <profile URL>` — save a public Brainly profile for automatic parsing.
+- `/answers sync` — confirm that the saved profile is queued for the next automatic browser run.
 - `/answers` — show the latest lifetime account count from the latest sync.
 - `/answers week|2 weeks|month|2 months|3 months` — show progress for that period.
 - `/answers leaderboard [week|2 weeks|month|2 months|3 months]` — post period progress in-channel. The default is the last 7 days.
@@ -141,16 +140,16 @@ The server accesses only the public profile URL. It never signs in to Brainly or
 3. Select the `main` branch and the `/docs` folder, then save.
 4. Wait for GitHub to publish the site at `https://e1n7.github.io/brainly-tracker/`.
 5. In Supabase Edge Function secrets, update `PUBLIC_APP_URL` to that published URL without a trailing slash.
-6. Use the GitHub Pages URLs for the dashboard, tutorial, and browser sync page.
+6. Use the GitHub Pages URLs for the dashboard, tutorial, and automatic sync status page.
 
-The main dashboard includes a quick-start walkthrough banner. The full tutorial is available at `/tutorial.html`. Slack-generated sync links use `/sync.html?token=...` after `PUBLIC_APP_URL` is updated.
+The main dashboard includes a quick-start walkthrough banner. The full tutorial is available at `/tutorial.html`; `/sync.html` is an informational status page.
 
 The health check returns `{ "ok": true }`. A sync request without a valid token returns an expired or invalid-link response.
 
 ## Data model and security
 
-`ambassadors` stores the Slack user, profile URL, latest count, sync timestamp, and a hash of the expiring sync token. `brainly_syncs` stores append-only count snapshots used for period calculations. `answer_logs` stores legacy manual deltas. Supabase Row Level Security is enabled on all three tables, and only the server-side service-role key accesses them from the Edge Function.
+`ambassadors` stores the Slack user, profile URL, latest count, sync timestamp, and compatibility token fields. `brainly_activities` stores deduplicated public dated answer activity and powers period calculations. `brainly_syncs` and `answer_logs` remain for compatibility with older deployments. Supabase Row Level Security is enabled on these tables, and only the server-side service-role key accesses them from the Edge Function.
 
-For accurate period totals, each ambassador should sync near the beginning and end of the period. If there is only one sync in a period, the app displays zero measured progress and explains that another sync is needed. If nobody has synced during a selected period, the leaderboard tells the channel how to start.
+Period totals count dated activity records parsed from the public profile during the selected period. The worker may not capture all activity when Brainly blocks access, omits older cards, or a “Show more” control remains unavailable; the app reports no activity rather than inventing a manual count.
 
 See [SECURITY.md](SECURITY.md) for private vulnerability reporting and operational guidance. This project is released under the [MIT License](LICENSE).

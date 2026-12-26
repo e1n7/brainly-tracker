@@ -119,17 +119,12 @@ const periods: Record<string, { days: number; label: string }> = { week: { days:
 async function progress(days: number) {
   const end = new Date();
   const start = new Date(end.getTime() - days * 86400000);
-  const rows = await db(`brainly_syncs?synced_at=lt.${encodeURIComponent(end.toISOString())}&select=*&order=slack_id,synced_at,id&limit=10000`);
+  const rows = await db(`brainly_activities?answered_at=gte.${encodeURIComponent(start.toISOString())}&answered_at=lt.${encodeURIComponent(end.toISOString())}&select=slack_id,answered_at&order=slack_id,answered_at&limit=10000`);
+  const ambassadors = await db("ambassadors?select=slack_id,brainly_name,brainly_count&limit=500");
+  const profiles = new Map(ambassadors.map((row: any) => [row.slack_id, row]));
   const grouped = new Map<string, any[]>();
   for (const row of rows) grouped.set(row.slack_id, [...(grouped.get(row.slack_id) || []), row]);
-  return [...grouped.values()].flatMap((history) => {
-    const current = history.filter((x) => x.synced_at >= start.toISOString());
-    if (!current.length) return [];
-    const baseline = [...history].reverse().find((x) => x.synced_at < start.toISOString());
-    const latest = current[current.length - 1];
-    const first = baseline || current[0];
-    return [{ ...latest, total: Math.max(0, latest.brainly_count - first.brainly_count), has_baseline: Boolean(baseline) }];
-  }).sort((a, b) => b.total - a.total || b.brainly_count - a.brainly_count || a.slack_id.localeCompare(b.slack_id)).slice(0, 15);
+  return [...grouped.entries()].map(([slack_id, activities]) => ({ slack_id, total: activities.length, has_baseline: true, brainly_name: profiles.get(slack_id)?.brainly_name || null, brainly_count: Number(profiles.get(slack_id)?.brainly_count || 0) })).sort((a, b) => b.total - a.total || b.brainly_count - a.brainly_count || a.slack_id.localeCompare(b.slack_id)).slice(0, 15);
 }
 function periodFor(parts: string[]) { return periods[parts.join(" ").toLowerCase()] || null; }
 function ephemeral(text: string) { return { response_type: "ephemeral", text }; }
@@ -157,18 +152,16 @@ async function commandResponse(command: Record<string, string>) {
   if (sub === "link") {
     const url = cleanBrainlyUrl(args[1] || "");
     await db("ambassadors", { method: "POST", headers: { Prefer: "resolution=merge-duplicates" }, body: JSON.stringify({ slack_id: userId, profile_url: url, updated_at: nowIso() }) });
-    const token = await issueToken(userId);
-    return ephemeral(`Saved your Brainly profile. Open <${PUBLIC_APP_URL}/sync?token=${encodeURIComponent(token.token)}|your one-time sync link>. It expires in 30 minutes.`);
+    return ephemeral(`Saved your Brainly profile. The automatic browser worker will open the public profile, click Show more, parse dated answers, and update your period counts.`);
   }
   if (sub === "sync") {
     if (!await userRow(userId)) throw new Error("Link your Brainly profile first with /answers link <profile URL>.");
-    const token = await issueToken(userId);
-    return ephemeral(`Here is your new one-time <${PUBLIC_APP_URL}/sync?token=${encodeURIComponent(token.token)}|Brainly sync link>. It expires in 30 minutes.`);
+    return ephemeral("Your profile is already queued for the next automatic browser sync. The worker will record dated answer activity when Brainly allows access.");
   }
   if (sub === "leaderboard") {
     const p = periodFor(args.slice(1)) || periods.week;
     const rows = await progress(p.days);
-    if (!rows.length) return { response_type: "in_channel", text: `No Brainly ambassador has synced a count during ${p.label} yet. Ask ambassadors to use /answers link and /answers sync.` };
+    if (!rows.length) return { response_type: "in_channel", text: `No parsed Brainly activity has been recorded during ${p.label} yet. Ask ambassadors to link their public profile and wait for the automatic browser sync.` };
     if (rows.length === 1 && rows[0].slack_id === userId) return { response_type: "in_channel", text: `You are currently the only ambassador with a Brainly sync during ${p.label}. Ask another ambassador to link and sync their profile.` };
     return { response_type: "in_channel", text: `*Brainly answer progress leaderboard — ${p.label}*\n${rows.map((r, i) => `${i + 1}. ${r.brainly_name ? `*${r.brainly_name}*` : `<@${r.slack_id}>`} — *${r.total.toLocaleString()}* answers in period${r.has_baseline ? "" : " (baseline needed)"}`).join("\n")}\n_Sync at the beginning and end of a period for accurate progress._` };
   }
@@ -176,8 +169,8 @@ async function commandResponse(command: Record<string, string>) {
   if (p) {
     const rows = await progress(p.days);
     const row = rows.find((r) => r.slack_id === userId);
-    if (!row) return ephemeral(`You have no Brainly sync during ${p.label}. Use /answers sync, then click the bookmarklet on your Brainly profile.`);
-    return ephemeral(`You made *${row.total.toLocaleString()}* Brainly answers in ${p.label}. Current account count: *${row.brainly_count.toLocaleString()}*.${row.has_baseline ? "" : " Sync again later to measure your actual progress."}`);
+    if (!row) return ephemeral(`No parsed Brainly activity was found for you during ${p.label}. The automatic browser worker may still be loading your profile or Brainly may require human verification.`);
+    return ephemeral(`You made *${row.total.toLocaleString()}* parsed Brainly answers in ${p.label}. Current account count: *${row.brainly_count.toLocaleString()}*.`);
   }
   const row = await userRow(userId);
   if (row?.brainly_count !== null && row?.brainly_count !== undefined) return ephemeral(`Your latest synced Brainly count is *${Number(row.brainly_count).toLocaleString()}* answers.`);

@@ -3,60 +3,24 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Brainly Tracker sync</title>
+  <title>Brainly Tracker automatic sync</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <main class="shell">
     <section class="card">
-      <p class="eyebrow">Human-assisted mobile sync</p>
-      <h1>Sync your Brainly count</h1>
-      <p>Open your public Brainly profile, complete any “Are you human?” check, and read the number under <strong>Answers</strong>.</p>
+      <p class="eyebrow">Automatic browser sync</p>
+      <h1>Your profile is tracked automatically</h1>
+      <p>The GitHub Actions Playwright worker opens the public Brainly profile saved in Slack, clicks <strong>Show more</strong>, reads the latest Answers total, and records dated answer activity for period reports.</p>
+      <h2>What you need to do</h2>
       <ol>
-        <li><a class="button" href="https://brainly.ph" target="_blank" rel="noopener">Open Brainly</a></li>
-        <li>Return here and enter the visible profile URL and answer count.</li>
-        <li>Tap <strong>Send to Slack</strong>.</li>
+        <li>In Slack, run <code>/answers link &lt;your public Brainly profile URL&gt;</code>.</li>
+        <li>Keep the profile public and wait for the next scheduled worker run.</li>
+        <li>Use <code>/answers week</code>, <code>/answers month</code>, or a leaderboard command to view parsed activity.</li>
       </ol>
-      <form id="sync-form">
-        <label for="profile-url">Public Brainly profile URL</label>
-        <input id="profile-url" type="url" placeholder="https://brainly.ph/app/profile/44277290" required>
-        <label for="count">Visible Answers count</label>
-        <input id="count" inputmode="decimal" placeholder="18.9K or 18,858" required>
-        <button class="button" type="submit">Send to Slack</button>
-      </form>
-      <p id="status" role="status"></p>
-      <p>This page sends only the public profile URL and visible answer count. It never requests Brainly passwords, cookies, or session tokens.</p>
-      <p><a href="tutorial.html">Read the tutorial</a></p>
+      <p>If Brainly shows an “Are you human?” challenge or blocks automated access, the worker records that status and does not attempt to bypass it. No manual answer count is accepted on this page.</p>
+      <p><a href="tutorial.html">Read the tutorial</a> · <a href="index.html">Back to Brainly Tracker</a></p>
     </section>
   </main>
-  <script>
-    const API = 'https://rlyvzozmtnjfnvczojgy.supabase.co/functions/v1/brainly-tracker/api/sync';
-    const token = new URLSearchParams(location.search).get('token');
-    const form = document.getElementById('sync-form');
-    const status = document.getElementById('status');
-    const units = { k: 1000, m: 1000000, b: 1000000000 };
-    function parseCount(value) {
-      const match = value.trim().replace(/,/g, '').match(/^(\d+(?:\.\d+)?)\s*([kmb])?$/i);
-      if (!match) return null;
-      const count = Number(match[1]) * (units[(match[2] || '').toLowerCase()] || 1);
-      return Number.isSafeInteger(Math.round(count)) ? Math.round(count) : null;
-    }
-    if (!token) {
-      status.textContent = 'This sync link is missing its token. Run /answers sync in Slack to create a new one.';
-      form.hidden = true;
-    }
-    form.addEventListener('submit', async (event) => {
-      event.preventDefault();
-      const count = parseCount(document.getElementById('count').value);
-      if (count === null) { status.textContent = 'Enter a count such as 18.9K or 18,858.'; return; }
-      status.textContent = 'Sending your count…';
-      try {
-        const response = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token, profileUrl: document.getElementById('profile-url').value.trim(), count }) });
-        const result = await response.json();
-        status.textContent = result.message || result.error || 'Sync complete.';
-        if (response.ok) form.querySelector('button').disabled = true;
-      } catch { status.textContent = 'Could not reach Brainly Tracker. Try again in a moment.'; }
-    });
-  </script>
 </body>
 </html>

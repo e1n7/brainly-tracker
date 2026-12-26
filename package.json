@@ -14,8 +14,11 @@
   },
   "dependencies": {
     "@slack/bolt": "^4.2.1",
+    "@supabase/supabase-js": "^2.49.8",
     "dotenv": "^16.4.7",
-    "express": "^4.21.2",
-    "@supabase/supabase-js": "^2.49.8"
+    "express": "^4.21.2"
+  },
+  "devDependencies": {
+    "playwright": "^1.66.1"
   }
 }
