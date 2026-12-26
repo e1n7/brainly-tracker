@@ -1,14 +1,14 @@
 # Brainly Tracker
 
-Brainly Tracker is a Slack app for Brainly ambassadors. Each ambassador links a public Brainly profile, opens a one-time browser sync page while viewing that profile, and sends the visible answer count to Slack. The app stores historical snapshots so the team can compare answers made during the last 7, 14, 30, 60, or 90 days instead of seeing only a lifetime account total.
+Brainly Tracker is a Slack app for Brainly ambassadors. Each ambassador links a public Brainly profile, and a scheduled server-side worker reads the profile's answer count and stores historical snapshots. The team can compare answers made during the last 7, 14, 30, 60, or 90 days instead of seeing only a lifetime account total.
 
-The browser helper reads only the visible answer count from the ambassador's own Brainly page. It does not collect passwords, cookies, session tokens, or private credentials. It does not bypass CAPTCHAs, rate limits, or anti-bot controls.
+The server-side parser reads only the public profile response. It recognizes Brainly's profile statistics layout, including the `Answers` value shown as `18.9K`, and prefers exact embedded answer data when available. It does not collect passwords, cookies, session tokens, or private credentials, and it does not bypass CAPTCHAs, rate limits, or anti-bot controls.
 
 ## Features
 
 - `/answers link <url>` saves a Brainly profile and creates a one-time sync link.
 - `/answers tutorial` returns the public step-by-step usage guide.
-- The sync page provides a **Sync to Slack** bookmarklet for use on the Brainly profile page.
+- A protected automatic-sync endpoint fetches saved public profiles on a schedule.
 - `/answers` shows the latest synced Brainly count.
 - `/answers sync` creates a fresh 30-minute sync link.
 - `/answers week|2 weeks|month|2 months|3 months` shows progress for that period.
@@ -25,7 +25,8 @@ The free deployment uses Supabase for the backend and GitHub Pages for the stati
 - **Supabase Edge Functions** serve the sync API and Slack slash command.
 - **GitHub Pages** serves the rendered dashboard, tutorial, and one-time browser sync page. Supabase's default function domain rewrites HTML responses to plain text, so these static pages avoid that limitation.
 - **Slack HTTP slash commands** send signed requests directly to the Edge Function.
-- **The ambassador's browser** reads the visible count from Brainly and sends it through a one-time token.
+- **GitHub Actions** triggers the protected automatic-sync endpoint every six hours.
+- **The bookmarklet** remains only as a fallback when Brainly blocks a server-side profile request.
 
 The live function is named `brainly-tracker`. Its base URL is:
 
@@ -80,6 +81,7 @@ Set these secrets in the Supabase project settings. Enter the values in the Supa
 - `SLACK_SIGNING_SECRET`
 - `SLACK_BOT_TOKEN`
 - `SUPABASE_SERVICE_ROLE_KEY`
+- `AUTO_SYNC_SECRET` — a random value shared with the GitHub Actions repository secret of the same name.
 - `PUBLIC_APP_URL=https://e1n7.github.io/brainly-tracker`
 
 Supabase supplies the function's `SUPABASE_URL` automatically. The function has JWT verification disabled at the platform layer because it authenticates Slack requests with Slack signatures and browser sync requests with one-time tokens.
@@ -91,10 +93,18 @@ GET  /functions/v1/brainly-tracker/healthz
 GET  /functions/v1/brainly-tracker/tutorial
 GET  /functions/v1/brainly-tracker/sync?token=...
 POST /functions/v1/brainly-tracker/api/sync
+POST /functions/v1/brainly-tracker/api/auto-sync
 POST /functions/v1/brainly-tracker
 ```
 
-The GitHub Pages site contains the rendered pages in `docs/`. Set `PUBLIC_APP_URL` to the final GitHub Pages URL after enabling Pages. The static `sync.html` page sends counts to the Supabase `/api/sync` endpoint. Tokens are single-use and expire after 30 minutes. The sync endpoint checks the token, linked profile URL, and count format before writing a snapshot.
+The GitHub Pages site contains the rendered pages in `docs/`. Set `PUBLIC_APP_URL` to the final GitHub Pages URL after enabling Pages. Automatic sync is performed by the protected `/api/auto-sync` endpoint; it fetches each saved public profile and writes a historical snapshot. The profile parser prefers exact embedded data and falls back to the visible `Answers` statistic, converting compact values such as `18.9K` to `18,900` and marking that result approximate in the endpoint response. Profiles blocked by CAPTCHA or anti-bot controls are recorded with a sync error instead of bypassing the protection.
+
+### Enable automatic syncing
+
+1. In Supabase Edge Function secrets, create `AUTO_SYNC_SECRET` with a long random value.
+2. In GitHub, open **Settings → Secrets and variables → Actions → New repository secret**.
+3. Create a GitHub Actions secret named `AUTO_SYNC_SECRET` with the exact same value. Do not commit it or paste it into Slack.
+4. The workflow in `.github/workflows/brainly-auto-sync.yml` runs every six hours and can also be started manually from the **Actions** tab.
 
 ## Ambassador workflow
 
@@ -104,14 +114,12 @@ The GitHub Pages site contains the rendered pages in `docs/`. Set `PUBLIC_APP_UR
    /answers link https://brainly.ph/app/profile/44277290
    ```
 
-2. Open the one-time link returned by Slack.
-3. Drag **Sync to Slack** to the browser bookmarks bar.
-4. Open the linked Brainly profile in the same browser.
-5. Click **Sync to Slack**. The bookmarklet reads the visible answer count and sends only the profile URL and count to the app.
-6. Run `/answers week` to see your progress during the last 7 days.
-7. Run `/answers leaderboard 2 weeks` to publish team progress during the last 14 days.
+2. The scheduled worker automatically attempts to sync the saved public profile every six hours.
+3. Run `/answers week` to see your progress during the last 7 days.
+4. Run `/answers leaderboard 2 weeks` to publish team progress during the last 14 days.
+5. If the worker reports that Brainly blocked the profile request, use the optional browser sync page as a fallback.
 
-If the link expires, run `/answers sync` to create a new one. Each ambassador must sync from their own Brainly profile because the server does not access Brainly accounts directly.
+The server accesses only the public profile URL. It never signs in to Brainly or accesses private account data.
 
 ## Commands
 

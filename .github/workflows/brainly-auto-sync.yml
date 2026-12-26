@@ -1,0 +1,21 @@
+name: Brainly automatic sync
+
+on:
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Sync saved Brainly profiles
+        env:
+          AUTO_SYNC_SECRET: ${{ secrets.AUTO_SYNC_SECRET }}
+        run: |
+          set -euo pipefail
+          curl --fail-with-body --retry 3 \
+            -X POST \
+            -H "x-auto-sync-secret: ${AUTO_SYNC_SECRET}" \
+            -H "Content-Type: application/json" \
+            "https://rlyvzozmtnjfnvczojgy.supabase.co/functions/v1/brainly-tracker/api/auto-sync"

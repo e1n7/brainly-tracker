@@ -10,7 +10,7 @@
   "scripts": {
     "start": "node app.js",
     "check": "node --check db.js && node --check app.js",
-    "test": "node --test test/db.test.js"
+    "test": "node --test test/db.test.js test/brainly-parser.test.js"
   },
   "dependencies": {
     "@slack/bolt": "^4.2.1",

@@ -4,6 +4,7 @@ const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const SLACK_SIGNING_SECRET = Deno.env.get("SLACK_SIGNING_SECRET")!;
 const SLACK_BOT_TOKEN = Deno.env.get("SLACK_BOT_TOKEN")!;
+const AUTO_SYNC_SECRET = Deno.env.get("AUTO_SYNC_SECRET") || "";
 const PUBLIC_APP_URL = (Deno.env.get("PUBLIC_APP_URL") || `${SUPABASE_URL}/functions/v1/brainly-tracker`).replace(/\/$/, "");
 const REST_URL = `${SUPABASE_URL}/rest/v1`;
 const headers = { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, "Content-Type": "application/json" };
@@ -28,6 +29,27 @@ function cleanBrainlyUrl(value: string) {
     return `${url.origin}${url.pathname}`;
   } catch { throw new Error("Use a public HTTPS Brainly profile URL, for example https://brainly.ph/app/profile/44277290."); }
 }
+const COMPACT_UNITS: Record<string, number> = { K: 1_000, M: 1_000_000, B: 1_000_000_000 };
+function decodeEntities(value: string) { return value.replace(/&nbsp;|&#160;/gi, " ").replace(/&amp;/gi, "&").replace(/&quot;/gi, '"').replace(/&#39;|&apos;/gi, "'").replace(/&lt;/gi, "<").replace(/&gt;/gi, ">"); }
+function compactToNumber(raw: string, unit = "") { const number = Number(raw.replace(/\s/g, "").replace(/,/g, "")); return Number.isFinite(number) ? Math.round(number * (COMPACT_UNITS[unit.toUpperCase()] || 1)) : null; }
+function parseBrainlyAnswerCount(source: string) {
+  for (const pattern of [/["'](?:answersCount|answerCount|totalAnswers)["']\s*:\s*["']?(\d+)/i, /(?:answersCount|answerCount|totalAnswers)\s*[:=]\s*["']?(\d+)/i]) {
+    const match = source.match(pattern);
+    if (match) return { count: Number(match[1]), approximate: false, source: "embedded-data" };
+  }
+  const visible = decodeEntities(source.replace(/<script[\s\S]*?<\/script>/gi, " ").replace(/<style[\s\S]*?<\/style>/gi, " ").replace(/<[^>]+>/g, " ")).replace(/\u00a0/g, " ").replace(/\s+/g, " ");
+  const match = visible.match(/\bAnswers\b\s*[:\-]?\s*([\d][\d,\. ]*)\s*([KMB])?\b/i) || visible.match(/([\d][\d,\. ]*)\s*([KMB])?\s*\bAnswers\b/i);
+  if (!match) return null;
+  const count = compactToNumber(match[1], match[2] || "");
+  return count === null ? null : { count, approximate: Boolean(match[2]), source: "visible-profile-stats" };
+}
+async function fetchBrainlyCount(profileUrl: string) {
+  const response = await fetch(profileUrl, { headers: { Accept: "text/html,application/xhtml+xml", "User-Agent": "BrainlyTracker/1.0 (public-profile-sync)" } });
+  if (!response.ok) throw new Error(`Brainly returned HTTP ${response.status}`);
+  const parsed = parseBrainlyAnswerCount(await response.text());
+  if (!parsed) throw new Error("Brainly answer count was not found; the profile may require a browser or CAPTCHA.");
+  return parsed;
+}
 async function hashToken(token: string) {
   const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
   return [...new Uint8Array(bytes)].map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -49,6 +71,22 @@ async function saveSync(row: any, url: string, count: number, name: string | nul
   const syncedAt = nowIso();
   await db(`ambassadors?slack_id=eq.${encodeURIComponent(row.slack_id)}`, { method: "PATCH", body: JSON.stringify({ profile_url: url, brainly_name: name, brainly_count: count, synced_at: syncedAt, sync_error: null, sync_token_hash: null, sync_token_expires_at: null, updated_at: syncedAt }) });
   await db("brainly_syncs", { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ slack_id: row.slack_id, profile_url: url, brainly_name: name, brainly_count: count, synced_at: syncedAt }) });
+}
+async function automaticSync() {
+  const rows = await db("ambassadors?profile_url=not.is.null&select=slack_id,profile_url,brainly_name&order=slack_id&limit=500");
+  const results = [];
+  for (const row of rows) {
+    try {
+      const parsed = await fetchBrainlyCount(row.profile_url);
+      await saveSync(row, row.profile_url, parsed.count, row.brainly_name || null);
+      results.push({ slack_id: row.slack_id, count: parsed.count, approximate: parsed.approximate, source: parsed.source, ok: true });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Unknown sync error";
+      await db(`ambassadors?slack_id=eq.${encodeURIComponent(row.slack_id)}`, { method: "PATCH", body: JSON.stringify({ sync_error: message, updated_at: nowIso() }) });
+      results.push({ slack_id: row.slack_id, ok: false, error: message });
+    }
+  }
+  return { ok: true, synced: results.filter((x) => x.ok).length, failed: results.filter((x) => !x.ok).length, results };
 }
 const periods: Record<string, { days: number; label: string }> = { week: { days: 7, label: "the last 7 days" }, "2 weeks": { days: 14, label: "the last 14 days" }, month: { days: 30, label: "the last 30 days" }, "2 months": { days: 60, label: "the last 60 days" }, "3 months": { days: 90, label: "the last 90 days" } };
 async function progress(days: number) {
@@ -123,6 +161,10 @@ Deno.serve(async (req) => {
   try {
     const url = new URL(req.url);
     if (req.method === "GET" && url.pathname.endsWith("/healthz")) return json({ ok: true });
+    if (req.method === "POST" && url.pathname.endsWith("/api/auto-sync")) {
+      if (!AUTO_SYNC_SECRET || req.headers.get("x-auto-sync-secret") !== AUTO_SYNC_SECRET) return json({ error: "Unauthorized automatic sync request." }, 401);
+      return json(await automaticSync());
+    }
     if (req.method === "GET" && (url.pathname === "/functions/v1/brainly-tracker" || url.pathname.endsWith("/brainly-tracker/"))) return html(`<!doctype html><meta name="viewport" content="width=device-width"><title>Brainly Tracker</title><style>body{font:16px system-ui;background:#f6f4f8;color:#241b24;margin:0;line-height:1.6}.wrap{max-width:820px;margin:0 auto;padding:48px 22px}.card{background:white;border-radius:18px;padding:28px 30px;box-shadow:0 8px 30px #241b2418}h1{margin-top:0;color:#4a154b}h2{margin-bottom:8px}code{background:#f0ebf1;padding:3px 6px;border-radius:5px}a{color:#4a154b;font-weight:700}</style><div class="wrap"><div class="card"><h1>Brainly Tracker</h1><p>Track Brainly answer progress with your ambassador team in Slack.</p><h2>Quick start</h2><ol><li>Run <code>/answers link &lt;your public Brainly profile URL&gt;</code> in Slack.</li><li>Open the one-time sync link.</li><li>Drag <b>Sync to Slack</b> to your bookmarks bar.</li><li>Open your linked Brainly profile and click the bookmarklet.</li></ol><p>Use <code>/answers week</code>, <code>/answers month</code>, or <code>/answers leaderboard</code> to view progress.</p><p><a href="${escapeHtml(`${PUBLIC_APP_URL}/tutorial`)}">Read the full tutorial</a></p></div></div>`);
     if (req.method === "GET" && url.pathname.endsWith("/tutorial")) return html(`<!doctype html><meta name="viewport" content="width=device-width"><title>Brainly Tracker Tutorial</title><style>body{font:16px system-ui;background:#f6f4f8;color:#241b24;margin:0;line-height:1.6}.wrap{max-width:820px;margin:0 auto;padding:48px 22px}.card{background:white;border-radius:18px;padding:28px 30px;box-shadow:0 8px 30px #241b2418}h1{margin-top:0;color:#4a154b}h2{margin-top:28px}code{background:#f0ebf1;padding:3px 6px;border-radius:5px}a{color:#4a154b;font-weight:700}</style><div class="wrap"><div class="card"><h1>Brainly Tracker tutorial</h1><p>Brainly Tracker reads the visible answer count from your own public Brainly profile and records it for Slack progress tracking.</p><h2>1. Link your profile</h2><p>In Slack, run <code>/answers link &lt;your public Brainly profile URL&gt;</code>. Open the private one-time link returned by Slack.</p><h2>2. Add the browser sync button</h2><p>Drag <b>Sync to Slack</b> to your browser bookmarks bar. Open the linked Brainly profile in the same browser, then click the bookmarklet.</p><h2>3. Check your progress</h2><p>Use <code>/answers week</code>, <code>/answers 2 weeks</code>, <code>/answers month</code>, <code>/answers 2 months</code>, or <code>/answers 3 months</code>. Use <code>/answers leaderboard</code> to compare the team.</p><h2>Privacy</h2><p>The helper sends only the public profile URL and visible answer count. It does not request Brainly passwords, cookies, or session tokens.</p><p><a href="${escapeHtml(PUBLIC_APP_URL)}">Back to dashboard</a></p></div></div>`);
     if (req.method === "GET" && url.pathname.endsWith("/sync")) {
