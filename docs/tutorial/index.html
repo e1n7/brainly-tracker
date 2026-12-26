@@ -16,8 +16,8 @@
       <p>In Slack, run:</p>
       <pre><code>/answers link https://brainly.ph/app/profile/44277290</code></pre>
       <p>Replace the example URL with your own public Brainly profile URL. The server automatically checks public profiles every six hours.</p>
-      <h2>2. Complete a mobile sync when reminded</h2>
-      <p>If Brainly asks “Are you human?”, open Brainly from your Slack reminder, complete the check, and read the value under <strong>Answers</strong>. Open the private mobile sync link from Slack, enter the profile URL and count (for example <code>18.9K</code>), then tap <strong>Send to Slack</strong>.</p>
+      <h2>2. Let the automatic worker sync</h2>
+      <p>Nothing to install or enter by hand. The browser worker opens your public profile, reads the exact <strong>Answers</strong> total and dated activity, and stores them in Supabase. Phone, PC, and Slack all read that same Supabase row, so every device shows the same latest count. If Brainly shows a human-verification check, the worker records the error and retries on the next schedule; the status link in your Slack reminder shows the latest result.</p>
       <h2>3. Check progress</h2>
       <ul>
         <li><code>/answers</code> — latest lifetime count.</li>
@@ -29,7 +29,7 @@
         <li><code>/answers leaderboard 2 weeks</code> — team progress in-channel.</li>
       </ul>
       <h2>Privacy and safety</h2>
-      <p>Brainly Tracker does not request or store Brainly passwords, cookies, session tokens, or private credentials. It reads only the public profile URL and the visible Answers count. Never share your one-time sync link.</p>
+      <p>Brainly Tracker does not request or store Brainly passwords, cookies, session tokens, or private credentials. It reads only the public profile URL and the visible Answers count. Keep your one-time status link private.</p>
       <p><a href="index.html">Back to Brainly Tracker</a></p>
     </section>
   </main>

@@ -114,7 +114,7 @@ async function sendReminders() {
     try {
       const token = await issueToken(row.slack_id);
       const link = `${PUBLIC_APP_URL}/sync?token=${encodeURIComponent(token.token)}`;
-      await sendSlackMessage(row.slack_id, `Your Brainly profile is due for an automatic activity sync. The GitHub Actions browser worker will open the public profile, click Load more, and parse dated answers when Brainly allows access. If a human-verification block is present, the worker records it without bypassing the protection.`);
+      await sendSlackMessage(row.slack_id, `Your Brainly profile is due for an automatic activity sync. The browser worker will open the public profile, click Load more, and parse dated answers when Brainly allows access, then update Supabase so phone, PC, and Slack all show the same count. You can check the latest status here: ${link} If a human-verification block is present, the worker records it without bypassing the protection.`);
       await db(`ambassadors?slack_id=eq.${encodeURIComponent(row.slack_id)}`, { method: "PATCH", body: JSON.stringify({ last_reminder_at: nowIso(), updated_at: nowIso() }) });
       results.push({ slack_id: row.slack_id, reminded: true });
     } catch (error) {
@@ -146,10 +146,11 @@ async function slackVerify(req: Request, raw: string) {
   return expected === req.headers.get("x-slack-signature");
 }
 function tutorialUrl() { return `${PUBLIC_APP_URL}/tutorial`; }
-function syncPage(token: string, expiresAt: string) {
-  const endpoint = `${PUBLIC_APP_URL}/api/sync`;
-  const bookmarklet = `javascript:(async()=>{const t=${JSON.stringify(token)},u=location.href.split('#')[0],s=((document.body&&document.body.innerText)||document.documentElement.textContent||'').replace(/\\u00a0/g,' ').replace(/\\s+/g,' '),m=s.match(/(?:\\banswers\\b[^\\d]{0,24}([\\d][\\d,\\. ]*)|([\\d][\\d,\\. ]*)[^\\d]{0,24}\\banswers\\b)/i),f=s.match(/\\b\\d{1,3}(?:[,. ]\\d{3})+\\b|\\b\\d{4,}\\b/),raw=m?(m[1]||m[2]):f&&f[0];if(!raw){alert('Could not find an answer count on this Brainly profile. Please wait for the profile to finish loading, then try again.');return}const c=Number(raw.replace(/[ ,.]/g,''));if(!Number.isSafeInteger(c)){alert('The detected Brainly answer count was invalid.');return}const r=await fetch(${JSON.stringify(endpoint)},{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:t,profileUrl:u,count:c})});const j=await r.json();alert(j.message||j.error||'Sync complete.')})()`;
-  return `<!doctype html><meta name="viewport" content="width=device-width"><title>Brainly Tracker Sync</title><style>body{font:16px system-ui;max-width:680px;margin:40px auto;padding:0 20px;line-height:1.6}a{display:inline-block;background:#4a154b;color:#fff;padding:12px 18px;border-radius:7px;text-decoration:none;font-weight:700}</style><h1>Sync your Brainly count</h1><p>Drag this button to your bookmarks bar, open your linked Brainly profile, then click the bookmarklet.</p><p><a href="${escapeHtml(bookmarklet)}">Sync to Slack</a></p><p>The helper reads only the visible answer count. It does not collect passwords, cookies, or session credentials.</p><p>This one-time link expires at ${escapeHtml(new Date(expiresAt).toLocaleString())}.</p><p><a href="${escapeHtml(tutorialUrl())}">Read the complete tutorial</a></p>`;
+function syncPage(row: any) {
+  const countText = row?.brainly_count === null || row?.brainly_count === undefined ? "No synced count yet." : `Latest synced count: ${Number(row.brainly_count).toLocaleString()} answers.`;
+  const syncedText = row?.synced_at ? `Last synced ${escapeHtml(new Date(row.synced_at).toLocaleString())}.` : "Not synced yet.";
+  const errorText = row?.sync_error ? `<p style="color:#8a1c1c">Last sync error: ${escapeHtml(row.sync_error)}</p>` : "";
+  return `<!doctype html><meta name="viewport" content="width=device-width"><title>Brainly Tracker Sync</title><style>body{font:16px system-ui;max-width:680px;margin:40px auto;padding:0 20px;line-height:1.6;background:#f6f4f8;color:#241b24}.card{background:#fff;border-radius:18px;padding:28px 30px;box-shadow:0 8px 30px #241b2418}h1{margin-top:0;color:#4a154b}a{color:#4a154b;font-weight:700}</style><div class="card"><h1>Brainly sync status</h1><p>${countText}</p><p>${syncedText}</p>${errorText}<p>Counts are read from Supabase on every device. The automatic browser worker syncs your linked public profile every six hours and updates this page, Slack, phone, and PC views together. There is nothing to install or click on your Brainly profile.</p><p><a href="${escapeHtml(tutorialUrl())}">Read the complete tutorial</a></p></div>`;
 }
 async function commandResponse(command: Record<string, string>) {
   const userId = command.user_id;
@@ -189,7 +190,6 @@ Deno.serve(async (req) => {
   try {
     const url = new URL(req.url);
     if (req.method === "GET" && url.pathname.endsWith("/healthz")) return json({ ok: true });
-    if (req.method === "OPTIONS" && url.pathname.endsWith("/api/sync")) return new Response(null, { status: 204, headers: { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "POST, OPTIONS", "Access-Control-Allow-Headers": "Content-Type" } });
     if (req.method === "POST" && url.pathname.endsWith("/api/auto-sync")) {
       if (!AUTO_SYNC_SECRET || req.headers.get("x-auto-sync-secret") !== AUTO_SYNC_SECRET) return json({ error: "Unauthorized automatic sync request." }, 401);
       return json(await automaticSync());
@@ -202,17 +202,7 @@ Deno.serve(async (req) => {
     if (req.method === "GET" && url.pathname.endsWith("/tutorial")) return html(`<!doctype html><meta name="viewport" content="width=device-width"><title>Brainly Tracker Tutorial</title><style>body{font:16px system-ui;background:#f6f4f8;color:#241b24;margin:0;line-height:1.6}.wrap{max-width:820px;margin:0 auto;padding:48px 22px}.card{background:white;border-radius:18px;padding:28px 30px;box-shadow:0 8px 30px #241b2418}h1{margin-top:0;color:#4a154b}h2{margin-top:28px}code{background:#f0ebf1;padding:3px 6px;border-radius:5px}a{color:#4a154b;font-weight:700}</style><div class="wrap"><div class="card"><h1>Brainly Tracker tutorial</h1><p>Brainly Tracker uses a scheduled Playwright browser worker to read public profile statistics and dated answered activity.</p><h2>1. Link your profile</h2><p>In Slack, run <code>/answers link &lt;your public Brainly profile URL&gt;</code>.</p><h2>2. Let the worker parse activity</h2><p>Every six hours, GitHub Actions opens saved public profiles, clicks <b>Load more</b> when available, reads the Answers total, and stores dated activity. No manual answer count is accepted.</p><h2>3. Check your progress</h2><p>Use <code>/answers week</code>, <code>/answers 2 weeks</code>, <code>/answers month</code>, <code>/answers 2 months</code>, or <code>/answers 3 months</code>. Use <code>/answers leaderboard</code> to compare the team.</p><h2>Privacy and limits</h2><p>The worker does not request Brainly passwords, cookies, or session tokens. CAPTCHA and human-verification challenges are recorded as errors and are never bypassed.</p><p><a href="${escapeHtml(PUBLIC_APP_URL)}">Back to dashboard</a></p></div></div>`);
     if (req.method === "GET" && url.pathname.endsWith("/sync")) {
       const row = await rowForToken(url.searchParams.get("token") || "");
-      return row ? html(syncPage(url.searchParams.get("token")!, row.sync_token_expires_at)) : html("This sync link is invalid or expired. Run /answers sync again in Slack.", 410);
-    }
-    if (req.method === "POST" && url.pathname.endsWith("/api/sync")) {
-      const body = await req.json();
-      const row = await rowForToken(body.token);
-      if (!row) return json({ error: "This sync link is invalid or expired. Run /answers sync again in Slack." }, 410, { "Access-Control-Allow-Origin": "*" });
-      const profileUrl = cleanBrainlyUrl(body.profileUrl);
-      if (profileUrl !== row.profile_url) return json({ error: "This profile does not match the profile linked to your Slack account." }, 400, { "Access-Control-Allow-Origin": "*" });
-      if (!Number.isSafeInteger(body.count) || body.count < 0) return json({ error: "The answer count must be a non-negative integer." }, 400, { "Access-Control-Allow-Origin": "*" });
-      await saveSync(row, profileUrl, body.count, typeof body.name === "string" ? body.name.slice(0, 100) : null);
-      return json({ ok: true, message: `Synced ${Number(body.count).toLocaleString()} Brainly answers to Slack.` }, 200, { "Access-Control-Allow-Origin": "*" });
+      return row ? html(syncPage(row)) : html("This sync link is invalid or expired. Run /answers sync again in Slack.", 410);
     }
     if (req.method === "POST") {
       const raw = await req.text();

@@ -92,7 +92,6 @@ Useful endpoints are:
 GET  /functions/v1/brainly-tracker/healthz
 GET  /functions/v1/brainly-tracker/tutorial
 GET  /functions/v1/brainly-tracker/sync?token=...
-POST /functions/v1/brainly-tracker/api/sync
 POST /functions/v1/brainly-tracker/api/auto-sync
 POST /functions/v1/brainly-tracker/api/reminders
 POST /functions/v1/brainly-tracker
@@ -106,6 +105,37 @@ The GitHub Pages site contains the rendered pages in `docs/`. Set `PUBLIC_APP_UR
 2. In GitHub, open **Settings → Secrets and variables → Actions → New repository secret**.
 3. Create `AUTO_SYNC_SECRET` with the exact same value, and create `SUPABASE_SERVICE_ROLE_KEY` with the project service-role key. Do not commit either value or paste them into Slack.
 4. The workflow in `.github/workflows/brainly-auto-sync.yml` runs every six hours, installs Chromium, parses profiles and activities, then sends reminders. It can also be started manually from the **Actions** tab.
+
+### Self-hosted runner option (recommended if GitHub runners get blocked)
+
+GitHub's datacenter IPs are often challenged by Cloudflare, while a normal home/office connection usually passes. The workflow in `.github/workflows/brainly-auto-sync-self-hosted.yml` runs the same worker on your own machine:
+
+1. In the repo, open **Settings → Actions → Runners → New self-hosted runner** and follow GitHub's Linux setup. Register the runner with the label `brainly-tracker` and keep it online whenever you want syncs to run. That workflow is pinned to commit `f614e13` and also runs every six hours while the runner is online.
+2. The scheduled GitHub-hosted workflow stays enabled as a fallback. Activity rows are deduplicated by `(slack_id, activity_key)`, so both runners syncing is safe.
+3. Blocked runs save a screenshot to `/tmp/brainly-failed-<slack_id>.png`, uploaded as the `brainly-failure-screenshots` workflow artifact (7-day retention) so you can see exactly what Brainly served.
+
+### Manual count update (SQL fallback)
+
+There is no bookmarklet or per-device helper. Phone, PC, and Slack all read the same Supabase row, so one update fixes every device. If Cloudflare keeps blocking the runners, update the count directly in the Supabase SQL editor:
+
+```sql
+-- Replace 18861 with the exact count shown on your Brainly profile
+-- (the "answers 18,861" tab on your profile page), and set your Slack ID.
+UPDATE public.ambassadors
+SET brainly_count = 18861,
+    synced_at = now(),
+    sync_error = NULL,
+    updated_at = now()
+WHERE slack_id = 'U0APP2HHS9G';
+
+-- Optional history row, matching what saveSync() writes:
+INSERT INTO public.brainly_syncs (slack_id, profile_url, brainly_name, brainly_count, synced_at)
+SELECT slack_id, profile_url, brainly_name, brainly_count, now()
+FROM public.ambassadors
+WHERE slack_id = 'U0APP2HHS9G';
+```
+
+Note: this updates the lifetime total only. Period leaderboards (`/answers week`, etc.) count dated rows in `brainly_activities`, which only the browser worker can fill from the public feed.
 
 ## Ambassador workflow
 
