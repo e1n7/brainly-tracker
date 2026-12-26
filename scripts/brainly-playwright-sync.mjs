@@ -166,7 +166,7 @@ export async function launchBrowser() {
   return { browser, userAgent, headed: HEADED, version: browser.version() };
 }
 
-export async function openProfilePage(browserInfo, profileUrl) {
+export async function openProfilePage(browserInfo, profileUrl, slackId = null) {
   const context = await browserInfo.browser.newContext({
     userAgent: browserInfo.userAgent,
     viewport: { width: 1440, height: 1000 },
@@ -179,6 +179,18 @@ export async function openProfilePage(browserInfo, profileUrl) {
   });
   const page = await context.newPage();
 
+  // If navigation or the Cloudflare-tolerant wait fails, the caller never
+  // receives the page/context handles, so capture the failure screenshot
+  // (and clean up) here while the page is still reachable.
+  const failEarly = async (error) => {
+    if (slackId) {
+      await page.screenshot({ path: `/tmp/brainly-failed-${slackId}.png` }).catch(() => {});
+    }
+    await page.close().catch(() => {});
+    await context.close().catch(() => {});
+    throw error;
+  };
+
   // Warm-up visit to the site homepage first, like a normal visitor arriving
   // from the web instead of landing directly on a deep profile URL. This lets
   // Cloudflare complete its check and set its clearance cookies up front.
@@ -186,15 +198,25 @@ export async function openProfilePage(browserInfo, profileUrl) {
   await page.goto(origin, { waitUntil: "domcontentloaded", timeout: NAV_TIMEOUT_MS }).catch(() => {});
   await page.waitForTimeout(2_000 + Math.floor(Math.random() * 1_500));
 
-  await page.goto(answersUrl(profileUrl), { waitUntil: "domcontentloaded", timeout: NAV_TIMEOUT_MS });
+  try {
+    await page.goto(answersUrl(profileUrl), { waitUntil: "domcontentloaded", timeout: NAV_TIMEOUT_MS });
+  } catch (error) {
+    await failEarly(error);
+  }
   let waitStats;
   try {
     waitStats = await waitForProfileContent(page);
   } catch (error) {
-    if (!/human verification|blocked automated access/i.test(error instanceof Error ? error.message : "")) throw error;
+    if (!/human verification|blocked automated access/i.test(error instanceof Error ? error.message : "")) {
+      await failEarly(error);
+    }
     // One reload retry: a fresh navigation sometimes clears a stuck challenge.
     await page.reload({ waitUntil: "domcontentloaded", timeout: NAV_TIMEOUT_MS }).catch(() => {});
-    waitStats = await waitForProfileContent(page);
+    try {
+      waitStats = await waitForProfileContent(page);
+    } catch (retryError) {
+      await failEarly(retryError);
+    }
   }
 
   // Brief human-like pause and scroll before interacting with the feed.
@@ -205,8 +227,11 @@ export async function openProfilePage(browserInfo, profileUrl) {
 }
 
 async function syncProfile(browserInfo, row) {
-  const { context, page, waitStats } = await openProfilePage(browserInfo, row.profile_url);
+  let context = null;
+  let page = null;
+  let waitStats = null;
   try {
+    ({ context, page, waitStats } = await openProfilePage(browserInfo, row.profile_url, row.slack_id));
     await clickLoadMore(page);
     await assertNotBlocked(page);
 
@@ -255,12 +280,18 @@ async function syncProfile(browserInfo, row) {
       ok: true,
     };
   } catch (error) {
-    // Save a screenshot so the workflow artifact shows exactly what Brainly served.
-    await page.screenshot({ path: `/tmp/brainly-failed-${row.slack_id}.png` }).catch(() => {});
+    // Save a screenshot so the workflow artifact shows exactly what Brainly
+    // served for post-load failures. Failures while the page is still
+    // opening are captured inside openProfilePage() instead.
+    if (page) {
+      await page.screenshot({ path: `/tmp/brainly-failed-${row.slack_id}.png` }).catch(() => {});
+      if (!page.isClosed()) await page.close().catch(() => {});
+    }
+    if (context) await context.close().catch(() => {});
     throw error;
   } finally {
-    await page.close().catch(() => {});
-    await context.close().catch(() => {});
+    if (page && !page.isClosed()) await page.close().catch(() => {});
+    if (context) await context.close().catch(() => {});
   }
 }
 
