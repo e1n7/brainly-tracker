@@ -14,7 +14,7 @@ The server-side parser reads only the public profile response. It recognizes Bra
 - `/answers week|2 weeks|month|2 months|3 months` shows progress for that period.
 - `/answers leaderboard [week|2 weeks|month|2 months|3 months]` posts period progress in-channel.
 - Dated records in `brainly_activities` power period calculations and leaderboards.
-- Legacy token and manual-count tables remain for compatibility, but the Slack profile-link flow does not accept manual counts.
+- A one-time token bookmarklet lets an ambassador push the visible count and dated activity from their own signed-in browser when the worker is blocked. It carries no service-role key and can only update that ambassador's own linked row.
 
 ## Architecture
 
@@ -26,7 +26,7 @@ The free deployment uses Supabase for the backend and GitHub Pages for the stati
 - **Slack HTTP slash commands** send signed requests directly to the Edge Function.
 - **GitHub Actions** installs Chromium and runs `scripts/brainly-playwright-sync.mjs` every six hours with the Supabase service-role secret.
 - **GitHub Actions** also triggers protected reminder messages every six hours, rate-limited to once per day per ambassador.
-- **The sync page** explains the automatic worker and does not accept arbitrary manual counts.
+- **The sync page** shows the latest Supabase status and, with a valid one-time token, offers the bookmarklet that pushes the visible count and dated activity back to Supabase.
 
 The live function is named `brainly-tracker`. Its base URL is:
 
@@ -126,7 +126,7 @@ GitHub's datacenter IPs are often challenged by Cloudflare, while a normal home/
 
 ### Manual count update (SQL fallback)
 
-There is no bookmarklet or per-device helper. Phone, PC, and Slack all read the same Supabase row, so one update fixes every device. If Cloudflare keeps blocking the runners, update the count directly in the Supabase SQL editor:
+Phone, PC, and Slack all read the same Supabase row, so one update fixes every device. If Cloudflare keeps blocking the runners, prefer the bookmarklet flow above. As a last resort, update the count directly in the Supabase SQL editor:
 
 ```sql
 -- Replace 18861 with the exact count shown on your Brainly profile
@@ -145,7 +145,7 @@ FROM public.ambassadors
 WHERE slack_id = 'U0APP2HHS9G';
 ```
 
-Note: this updates the lifetime total only. Period leaderboards (`/answers week`, etc.) count dated rows in `brainly_activities`, which only the browser worker can fill from the public feed.
+Note: this updates the lifetime total only. Period leaderboards (`/answers week`, etc.) count dated rows in `brainly_activities`, which the browser worker or the bookmarklet fills from the public feed.
 
 ## Ambassador workflow
 
@@ -158,8 +158,9 @@ Note: this updates the lifetime total only. Period leaderboards (`/answers week`
 2. The scheduled worker automatically attempts to sync the saved public profile every six hours.
 3. The worker clicks “Load more” and records public dated activity when Brainly allows access.
 4. If Brainly blocks the browser with a human-verification challenge, the worker records the error and does not bypass it; the reminder workflow may notify the ambassador.
-5. Run `/answers week` to see your parsed activity during the last 7 days.
-6. Run `/answers leaderboard 2 weeks` to publish team progress during the last 14 days.
+5. If Brainly blocks the worker, run `/answers sync` in Slack, drag the bookmarklet to your bookmarks bar, and click it on your loaded Brainly profile to push the count and dated answers to Supabase.
+6. Run `/answers week` to see your parsed activity during the last 7 days.
+7. Run `/answers leaderboard 2 weeks` to publish team progress during the last 14 days.
 
 The server accesses only the public profile URL. It never signs in to Brainly or accesses private account data.
 
@@ -167,7 +168,7 @@ The server accesses only the public profile URL. It never signs in to Brainly or
 
 - `/answers tutorial` — open the complete automatic-sync and leaderboard tutorial.
 - `/answers link <profile URL>` — save a public Brainly profile for automatic parsing.
-- `/answers sync` — confirm that the saved profile is queued for the next automatic browser run.
+- `/answers sync` — get a one-time link with the bookmarklet that pushes the visible count and dated answers to Supabase from your own browser.
 - `/answers` — show the latest lifetime account count from the latest sync.
 - `/answers week|2 weeks|month|2 months|3 months` — show progress for that period.
 - `/answers leaderboard [week|2 weeks|month|2 months|3 months]` — post period progress in-channel. The default is the last 7 days.
@@ -182,14 +183,14 @@ The server accesses only the public profile URL. It never signs in to Brainly or
 5. In Supabase Edge Function secrets, update `PUBLIC_APP_URL` to that published URL without a trailing slash.
 6. Use the GitHub Pages URLs for the dashboard, tutorial, and automatic sync status page.
 
-The main dashboard includes a quick-start walkthrough banner. The full tutorial is available at `/tutorial.html`; `/sync.html` is an informational status page.
+The main dashboard includes a quick-start walkthrough banner. The full tutorial is available at `/tutorial.html`; `/sync.html` explains the worker and the token bookmarklet fallback.
 
-The health check returns `{ "ok": true }`. A sync request without a valid token returns an expired or invalid-link response.
+The health check returns `{ "ok": true }`. A bookmarklet sync request without a valid one-time token returns an expired or invalid-link response and changes nothing.
 
 ## Data model and security
 
 `ambassadors` stores the Slack user, profile URL, latest count, sync timestamp, and compatibility token fields. `brainly_activities` stores deduplicated public dated answer activity and powers period calculations. `brainly_syncs` and `answer_logs` remain for compatibility with older deployments. Supabase Row Level Security is enabled on these tables, and only the server-side service-role key accesses them from the Edge Function.
 
-Period totals count dated activity records parsed from the public profile during the selected period. The worker may not capture all activity when Brainly blocks access, omits older cards, or a “Load more” control remains unavailable; the app reports no activity rather than inventing a manual count.
+Period totals count dated activity records parsed from the public profile during the selected period. The worker may not capture all activity when Brainly blocks access, omits older cards, or a “Load more” control remains unavailable; the app reports no activity rather than inventing a count. The bookmarklet only sends what is visible on the loaded profile page, and the server re-validates the token, profile URL, and count before writing.
 
 See [SECURITY.md](SECURITY.md) for private vulnerability reporting and operational guidance. This project is released under the [MIT License](LICENSE).

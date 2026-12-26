@@ -3,16 +3,16 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Brainly Tracker sync status</title>
+  <title>Brainly Tracker sync</title>
   <link rel="stylesheet" href="../style.css">
 </head>
 <body>
   <main class="shell">
     <section class="card">
-      <p class="eyebrow">Automatic sync status</p>
-      <h1>Brainly sync status</h1>
-      <p>Counts are read from Supabase on every device. The automatic browser worker syncs your linked public profile every six hours and updates this status, Slack, phone, and PC views together.</p>
-      <p>There is nothing to install, drag, or click on your Brainly profile, and no count is entered by hand here. If a run is blocked by Brainly human verification, the worker records the error and tries again on the next schedule.</p>
+      <p class="eyebrow">Push stats from your browser</p>
+      <h1>Brainly sync</h1>
+      <p>Counts are read from Supabase on every device. The automatic browser worker syncs your linked public profile every six hours and updates Slack, phone, and PC views together.</p>
+      <p>When Brainly blocks the worker with a human-verification check, push the stats yourself from your own signed-in browser instead. Run <code>/answers sync</code> in Slack to get a one-time link, open it, drag the bookmarklet to your bookmarks bar, then click it on your loaded Brainly profile. The bookmarklet reads the visible Answers total and dated activity on the page and posts them to Supabase with that one-time token. No count is typed in by hand, and no service-role key is ever placed in browser code.</p>
       <p>Check your latest total in Slack with <code>/answers</code>, or see period progress with <code>/answers week</code> and <code>/answers leaderboard</code>.</p>
       <p><a href="../tutorial.html">Read the tutorial</a></p>
     </section>

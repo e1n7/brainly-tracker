@@ -26,7 +26,8 @@ jobs:
           set -euo pipefail
           supabase functions deploy brainly-tracker \
             --project-ref rlyvzozmtnjfnvczojgy \
-            --no-verify-jwt
+            --no-verify-jwt \
+            --yes
       - name: Verify health endpoint
         run: |
           set -euo pipefail

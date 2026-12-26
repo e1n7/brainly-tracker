@@ -17,8 +17,10 @@
       <pre><code>/answers link https://brainly.ph/app/profile/44277290</code></pre>
       <p>Replace the example URL with your own public Brainly profile URL. The server automatically checks public profiles every six hours.</p>
       <h2>2. Let the automatic worker sync</h2>
-      <p>Nothing to install or enter by hand. The browser worker opens your public profile, reads the exact <strong>Answers</strong> total and dated activity, and stores them in Supabase. Phone, PC, and Slack all read that same Supabase row, so every device shows the same latest count. If Brainly shows a human-verification check, the worker records the error and retries on the next schedule; the status link in your Slack reminder shows the latest result.</p>
-      <h2>3. Check progress</h2>
+      <p>The browser worker opens your public profile every six hours, reads the exact <strong>Answers</strong> total and dated activity, and stores them in Supabase. Phone, PC, and Slack all read that same Supabase row, so every device shows the same latest count.</p>
+      <h2>3. If Brainly blocks the worker, push from your browser</h2>
+      <p>Run <code>/answers sync</code> in Slack to get a one-time link (valid for 30 minutes). Open it, drag the bookmarklet to your bookmarks bar, then open your loaded Brainly profile and click the bookmarklet. It reads the visible Answers total and dated activity on the page and posts them to Supabase with the one-time token. The token is cleared server-side after one successful push and can only update your own linked profile. No count is typed in by hand, and no service-role key is ever placed in browser code.</p>
+      <h2>4. Check progress</h2>
       <ul>
         <li><code>/answers</code> — latest lifetime count.</li>
         <li><code>/answers week</code> — last 7 days.</li>
@@ -29,7 +31,7 @@
         <li><code>/answers leaderboard 2 weeks</code> — team progress in-channel.</li>
       </ul>
       <h2>Privacy and safety</h2>
-      <p>Brainly Tracker does not request or store Brainly passwords, cookies, session tokens, or private credentials. It reads only the public profile URL and the visible Answers count. Keep your one-time status link private.</p>
+      <p>Brainly Tracker does not request or store Brainly passwords, cookies, session tokens, or private credentials. It reads only the public profile URL, the visible Answers count, and visible dated activity. Keep your one-time sync link private and do not share it.</p>
       <p><a href="index.html">Back to Brainly Tracker</a></p>
     </section>
   </main>

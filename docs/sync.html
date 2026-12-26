@@ -3,22 +3,22 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Brainly Tracker automatic sync</title>
+  <title>Brainly Tracker sync</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <main class="shell">
     <section class="card">
-      <p class="eyebrow">Automatic browser sync</p>
-      <h1>Your profile is tracked automatically</h1>
-      <p>The GitHub Actions Playwright worker opens the public Brainly profile saved in Slack, clicks <strong>Load more</strong>, reads the latest Answers total, and records dated answer activity for period reports.</p>
-      <h2>What you need to do</h2>
+      <p class="eyebrow">Push stats from your browser</p>
+      <h1>Brainly sync</h1>
+      <p>The GitHub Actions Playwright worker opens the public Brainly profile saved in Slack, clicks <strong>Load more</strong>, reads the latest Answers total, and records dated answer activity for period reports. Counts are read from Supabase on every device.</p>
+      <h2>When the worker is blocked</h2>
       <ol>
-        <li>In Slack, run <code>/answers link &lt;your public Brainly profile URL&gt;</code>.</li>
-        <li>Keep the profile public and wait for the next scheduled worker run.</li>
-        <li>Use <code>/answers week</code>, <code>/answers month</code>, or a leaderboard command to view parsed activity.</li>
+        <li>In Slack, run <code>/answers sync</code> to get a one-time link.</li>
+        <li>Open the link and drag the bookmarklet to your bookmarks bar.</li>
+        <li>Open your loaded Brainly profile and click the bookmarklet. It reads the visible Answers total and dated activity and posts them to Supabase with the one-time token.</li>
       </ol>
-      <p>If Brainly shows an “Are you human?” challenge or blocks automated access, the worker records that status and does not attempt to bypass it. No manual answer count is accepted on this page.</p>
+      <p>No count is typed in by hand, and no service-role key is ever placed in browser code. The token is cleared server-side after one successful push, and it can only update your own linked profile row.</p>
       <p><a href="tutorial.html">Read the tutorial</a> · <a href="index.html">Back to Brainly Tracker</a></p>
     </section>
   </main>

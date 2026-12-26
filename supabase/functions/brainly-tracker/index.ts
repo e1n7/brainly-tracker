@@ -58,6 +58,67 @@ async function fetchBrainlyCount(profileUrl: string) {
   if (!parsed) throw new Error("Brainly answer count was not found; the profile may require a browser or CAPTCHA.");
   return parsed;
 }
+function parseAnsweredAt(text: unknown, now = new Date()) {
+  if (!text) return null;
+  const value = String(text).toLowerCase();
+  if (/just now/.test(value)) return now.toISOString();
+  if (/yesterday/.test(value)) return new Date(now.getTime() - 86_400_000).toISOString();
+  if (/\btoday\b/.test(value)) return now.toISOString();
+  const units: Record<string, number> = { second: 1_000, minute: 60_000, hour: 3_600_000, day: 86_400_000, week: 604_800_000, month: 2_592_000_000 };
+  const numeric = value.match(/(\d+)\s+(second|minute|hour|day|week|month)s?\s+ago/);
+  if (numeric) return new Date(now.getTime() - Number(numeric[1]) * units[numeric[2]]).toISOString();
+  const worded = value.match(/\ban?\s+(second|minute|hour|day|week|month)\s+ago\b/);
+  if (worded) return new Date(now.getTime() - units[worded[1]]).toISOString();
+  const absoluteText = String(text);
+  const absolute = absoluteText.match(/\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{1,2}(?:,\s*\d{4})?\b/i) || absoluteText.match(/\b\d{1,2}\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*(?:\s*,?\s*\d{4})?\b/i);
+  if (absolute) {
+    const parsedDate = new Date(absolute[0]);
+    if (!Number.isNaN(parsedDate.getTime())) {
+      if (!/\d{4}/.test(absolute[0])) {
+        parsedDate.setFullYear(now.getFullYear());
+        if (parsedDate.getTime() > now.getTime()) parsedDate.setFullYear(now.getFullYear() - 1);
+      }
+      return parsedDate.toISOString();
+    }
+  }
+  return null;
+}
+async function hashText(value: string) {
+  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return [...new Uint8Array(bytes)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+async function saveActivities(row: any, profileUrl: string, activities: unknown, capturedAt: string) {
+  if (!Array.isArray(activities) || !activities.length) return 0;
+  const seen = new Set<string>();
+  const payload: any[] = [];
+  for (const item of activities.slice(0, 200)) {
+    if (!item || typeof item !== "object") continue;
+    const record = item as Record<string, unknown>;
+    const dateText = typeof record.dateText === "string" ? record.dateText : "";
+    const questionId = typeof record.questionId === "string" && /^\d+$/.test(record.questionId) ? record.questionId : null;
+    const answeredAt = parseAnsweredAt(dateText);
+    if (!answeredAt) continue;
+    const activityText = typeof record.text === "string" ? record.text.replace(/\s+/g, " ").trim().slice(0, 1000) : "";
+    const dedupeKey = questionId ? `q:${questionId}` : `t:${await hashText(activityText.slice(0, 500))}`;
+    if (seen.has(dedupeKey)) continue;
+    seen.add(dedupeKey);
+    payload.push({
+      slack_id: row.slack_id,
+      profile_url: profileUrl,
+      activity_key: await hashText(`${profileUrl}|${dedupeKey}`),
+      answered_at: answeredAt,
+      activity_text: activityText,
+      captured_at: capturedAt,
+    });
+  }
+  if (!payload.length) return 0;
+  await db("brainly_activities?on_conflict=slack_id,activity_key", {
+    method: "POST",
+    headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+    body: JSON.stringify(payload),
+  });
+  return payload.length;
+}
 async function hashToken(token: string) {
   const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
   return [...new Uint8Array(bytes)].map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -114,7 +175,7 @@ async function sendReminders() {
     try {
       const token = await issueToken(row.slack_id);
       const link = `${PUBLIC_APP_URL}/sync?token=${encodeURIComponent(token.token)}`;
-      await sendSlackMessage(row.slack_id, `Your Brainly profile is due for an automatic activity sync. The browser worker will open the public profile, click Load more, and parse dated answers when Brainly allows access, then update Supabase so phone, PC, and Slack all show the same count. You can check the latest status here: ${link} If a human-verification block is present, the worker records it without bypassing the protection.`);
+      await sendSlackMessage(row.slack_id, `Your Brainly profile is due for a sync. The automatic worker updates Supabase when Brainly allows access. If it is blocked, open this one-time link, drag the bookmarklet to your bookmarks bar, then click it on your loaded Brainly profile to push the count and dated answers to Supabase: ${link} Phone, PC, and Slack all read the same Supabase row.`);
       await db(`ambassadors?slack_id=eq.${encodeURIComponent(row.slack_id)}`, { method: "PATCH", body: JSON.stringify({ last_reminder_at: nowIso(), updated_at: nowIso() }) });
       results.push({ slack_id: row.slack_id, reminded: true });
     } catch (error) {
@@ -146,11 +207,13 @@ async function slackVerify(req: Request, raw: string) {
   return expected === req.headers.get("x-slack-signature");
 }
 function tutorialUrl() { return `${PUBLIC_APP_URL}/tutorial`; }
-function syncPage(row: any) {
+function syncPage(row: any, token: string, expiresAt: string) {
   const countText = row?.brainly_count === null || row?.brainly_count === undefined ? "No synced count yet." : `Latest synced count: ${Number(row.brainly_count).toLocaleString()} answers.`;
   const syncedText = row?.synced_at ? `Last synced ${escapeHtml(new Date(row.synced_at).toLocaleString())}.` : "Not synced yet.";
   const errorText = row?.sync_error ? `<p style="color:#8a1c1c">Last sync error: ${escapeHtml(row.sync_error)}</p>` : "";
-  return `<!doctype html><meta name="viewport" content="width=device-width"><title>Brainly Tracker Sync</title><style>body{font:16px system-ui;max-width:680px;margin:40px auto;padding:0 20px;line-height:1.6;background:#f6f4f8;color:#241b24}.card{background:#fff;border-radius:18px;padding:28px 30px;box-shadow:0 8px 30px #241b2418}h1{margin-top:0;color:#4a154b}a{color:#4a154b;font-weight:700}</style><div class="card"><h1>Brainly sync status</h1><p>${countText}</p><p>${syncedText}</p>${errorText}<p>Counts are read from Supabase on every device. The automatic browser worker syncs your linked public profile every six hours and updates this page, Slack, phone, and PC views together. There is nothing to install or click on your Brainly profile.</p><p><a href="${escapeHtml(tutorialUrl())}">Read the complete tutorial</a></p></div>`;
+  const endpoint = `${PUBLIC_APP_URL}/api/sync`;
+  const bookmarklet = `javascript:(async()=>{const t=${JSON.stringify(token)},u=location.href.split('#')[0],s=((document.body&&document.body.innerText)||document.documentElement.textContent||'').replace(/\u00a0/g,' ').replace(/\s+/g,' '),tab=(document.querySelector('[data-testid="profile_page_answers_tab"]')?.textContent||'').replace(/\s+/g,' ').trim(),tm=tab.match(/answers\s+([\d][\d,. ]*?)\s*([KMB])?$/i),raw=tm?tm[1]:null,acts=[];document.querySelectorAll('[data-testid="user_profile_content_list_item"]').forEach(c=>{const h=c.querySelector('[data-testid="user_profile_content_header"]');if(!h)return;const x=(c.innerText||'').replace(/\s+/g,' ').trim();if(!/\banswered\b/i.test(x))return;const a=h.querySelector('a[data-testid="user_profile_content_header_question_link"]'),href=a?.getAttribute('href')||'',qm=href.match(/\/question\/(\d+)/),dm=x.match(/(just now|yesterday|today|an?\s+(?:seconds?|minutes?|hours?|days?|weeks?|months?)\s+ago|\d+\s+(?:seconds?|minutes?|hours?|days?|weeks?|months?)\s+ago)/i);if(dm||qm)acts.push({text:x.slice(0,1800),dateText:dm?dm[0]:null,questionId:qm?qm[1]:null})});let count=null,approximate=false;if(raw){const rm=raw.trim().match(/^([\d][\d,. ]*?)\s*([KMB])?$/i);if(rm){const n=Number(rm[1].replace(/[,. ]/g,''));const mult=rm[2]?{K:1e3,M:1e6,B:1e9}[rm[2].toUpperCase()]:1;if(Number.isFinite(n)){count=Math.round(n*mult);approximate=Boolean(rm[2])}}}if(count===null){const m=s.match(/\banswers\b\s*[:\-]?\s*([\d][\d,. ]*)\s*([KMB])?\b/i);if(m){const n=Number(m[1].replace(/[,. ]/g,''));const mult=m[2]?{K:1e3,M:1e6,B:1e9}[m[2].toUpperCase()]:1;if(Number.isFinite(n)){count=Math.round(n*mult);approximate=Boolean(m[2])}}}if(count===null||!Number.isSafeInteger(count)){alert('Could not find an exact Answers count on this page. Wait for your profile to finish loading, then click the bookmarklet again.');return}const r=await fetch(${JSON.stringify(endpoint)},{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:t,profileUrl:u,count,approximate,activities:acts})});const j=await r.json().catch(()=>({}));alert(j.message||j.error||'Sync complete.')})()`;
+  return `<!doctype html><meta name="viewport" content="width=device-width"><title>Brainly Tracker Sync</title><style>body{font:16px system-ui;max-width:680px;margin:40px auto;padding:0 20px;line-height:1.6;background:#f6f4f8;color:#241b24}.card{background:#fff;border-radius:18px;padding:28px 30px;box-shadow:0 8px 30px #241b2418}h1{margin-top:0;color:#4a154b}a{color:#4a154b;font-weight:700}a.btn{display:inline-block;background:#4a154b;color:#fff;padding:12px 18px;border-radius:7px;text-decoration:none}.note{background:#f0ebf1;border-radius:10px;padding:12px 16px}</style><div class="card"><h1>Brainly sync status</h1><p>${countText}</p><p>${syncedText}</p>${errorText}<p>Counts are read from Supabase on every device. The automatic browser worker syncs your linked public profile every six hours. When Brainly blocks the worker, use the bookmarklet below from your own signed-in browser instead. It reads the visible Answers total and dated activity on the page, then posts them to Supabase with this one-time token. No service-role key is ever placed in browser code.</p><h2>Push stats from your browser</h2><ol><li>Drag the button below to your bookmarks bar.</li><li>Open your linked Brainly profile and wait until it fully loads.</li><li>Click the bookmarklet. It sends the count and visible dated answers to Supabase, and the token is then cleared server-side.</li></ol><p><a class="btn" href="${escapeHtml(bookmarklet)}">Sync to Supabase</a></p><p class="note">This one-time link expires at ${escapeHtml(new Date(expiresAt).toLocaleString())}. It reads only the visible page. It does not collect passwords, cookies, session tokens, or private credentials, and it cannot change any other ambassador's row.</p><p><a href="${escapeHtml(tutorialUrl())}">Read the complete tutorial</a></p></div>`;
 }
 async function commandResponse(command: Record<string, string>) {
   const userId = command.user_id;
@@ -165,7 +228,9 @@ async function commandResponse(command: Record<string, string>) {
   }
   if (sub === "sync") {
     if (!await userRow(userId)) throw new Error("Link your Brainly profile first with /answers link <profile URL>.");
-    return ephemeral("Your profile is already queued for the next automatic browser sync. The worker will record dated answer activity when Brainly allows access.");
+    const issued = await issueToken(userId);
+    const link = `${PUBLIC_APP_URL}/sync?token=${encodeURIComponent(issued.token)}`;
+    return ephemeral(`Open this one-time link (expires ${new Date(issued.expiresAt).toLocaleString()}), drag the bookmarklet to your bookmarks bar, then click it on your loaded Brainly profile to push your count and dated answers to Supabase: ${link} The automatic worker also keeps syncing on its schedule, and phone, PC, and Slack all read the same Supabase row.`);
   }
   if (sub === "leaderboard") {
     const p = periodFor(args.slice(1)) || periods.week;
@@ -190,6 +255,7 @@ Deno.serve(async (req) => {
   try {
     const url = new URL(req.url);
     if (req.method === "GET" && url.pathname.endsWith("/healthz")) return json({ ok: true });
+    if (req.method === "OPTIONS" && url.pathname.endsWith("/api/sync")) return new Response(null, { status: 204, headers: { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "POST, OPTIONS", "Access-Control-Allow-Headers": "Content-Type" } });
     if (req.method === "POST" && url.pathname.endsWith("/api/auto-sync")) {
       if (!AUTO_SYNC_SECRET || req.headers.get("x-auto-sync-secret") !== AUTO_SYNC_SECRET) return json({ error: "Unauthorized automatic sync request." }, 401);
       return json(await automaticSync());
@@ -199,10 +265,25 @@ Deno.serve(async (req) => {
       return json(await sendReminders());
     }
     if (req.method === "GET" && (url.pathname === "/functions/v1/brainly-tracker" || url.pathname.endsWith("/brainly-tracker/"))) return html(`<!doctype html><meta name="viewport" content="width=device-width"><title>Brainly Tracker</title><style>body{font:16px system-ui;background:#f6f4f8;color:#241b24;margin:0;line-height:1.6}.wrap{max-width:820px;margin:0 auto;padding:48px 22px}.card{background:white;border-radius:18px;padding:28px 30px;box-shadow:0 8px 30px #241b2418}h1{margin-top:0;color:#4a154b}h2{margin-bottom:8px}code{background:#f0ebf1;padding:3px 6px;border-radius:5px}a{color:#4a154b;font-weight:700}</style><div class="wrap"><div class="card"><h1>Brainly Tracker</h1><p>Track parsed Brainly answer activity with your ambassador team in Slack.</p><h2>Quick start</h2><ol><li>Run <code>/answers link &lt;your public Brainly profile URL&gt;</code> in Slack.</li><li>Wait for the scheduled GitHub Actions browser worker.</li><li>The worker opens the public profile, clicks Load more, and records dated answered activity when available.</li></ol><p>Use <code>/answers week</code>, <code>/answers month</code>, or <code>/answers leaderboard</code> to view period activity.</p><p><a href="${escapeHtml(`${PUBLIC_APP_URL}/tutorial`)}">Read the full tutorial</a></p></div></div>`);
-    if (req.method === "GET" && url.pathname.endsWith("/tutorial")) return html(`<!doctype html><meta name="viewport" content="width=device-width"><title>Brainly Tracker Tutorial</title><style>body{font:16px system-ui;background:#f6f4f8;color:#241b24;margin:0;line-height:1.6}.wrap{max-width:820px;margin:0 auto;padding:48px 22px}.card{background:white;border-radius:18px;padding:28px 30px;box-shadow:0 8px 30px #241b2418}h1{margin-top:0;color:#4a154b}h2{margin-top:28px}code{background:#f0ebf1;padding:3px 6px;border-radius:5px}a{color:#4a154b;font-weight:700}</style><div class="wrap"><div class="card"><h1>Brainly Tracker tutorial</h1><p>Brainly Tracker uses a scheduled Playwright browser worker to read public profile statistics and dated answered activity.</p><h2>1. Link your profile</h2><p>In Slack, run <code>/answers link &lt;your public Brainly profile URL&gt;</code>.</p><h2>2. Let the worker parse activity</h2><p>Every six hours, GitHub Actions opens saved public profiles, clicks <b>Load more</b> when available, reads the Answers total, and stores dated activity. No manual answer count is accepted.</p><h2>3. Check your progress</h2><p>Use <code>/answers week</code>, <code>/answers 2 weeks</code>, <code>/answers month</code>, <code>/answers 2 months</code>, or <code>/answers 3 months</code>. Use <code>/answers leaderboard</code> to compare the team.</p><h2>Privacy and limits</h2><p>The worker does not request Brainly passwords, cookies, or session tokens. CAPTCHA and human-verification challenges are recorded as errors and are never bypassed.</p><p><a href="${escapeHtml(PUBLIC_APP_URL)}">Back to dashboard</a></p></div></div>`);
+    if (req.method === "GET" && url.pathname.endsWith("/tutorial")) return html(`<!doctype html><meta name="viewport" content="width=device-width"><title>Brainly Tracker Tutorial</title><style>body{font:16px system-ui;background:#f6f4f8;color:#241b24;margin:0;line-height:1.6}.wrap{max-width:820px;margin:0 auto;padding:48px 22px}.card{background:white;border-radius:18px;padding:28px 30px;box-shadow:0 8px 30px #241b2418}h1{margin-top:0;color:#4a154b}h2{margin-top:28px}code{background:#f0ebf1;padding:3px 6px;border-radius:5px}a{color:#4a154b;font-weight:700}</style><div class="wrap"><div class="card"><h1>Brainly Tracker tutorial</h1><p>Brainly Tracker uses a scheduled Playwright browser worker to read public profile statistics and dated answered activity.</p><h2>1. Link your profile</h2><p>In Slack, run <code>/answers link &lt;your public Brainly profile URL&gt;</code>.</p><h2>2. Let the worker parse activity</h2><p>Every six hours, GitHub Actions opens saved public profiles, clicks <b>Load more</b> when available, reads the Answers total, and stores dated activity. If the worker is blocked, use the token bookmarklet from your own browser instead. No count is typed in by hand.</p><h2>3. Check your progress</h2><p>Use <code>/answers week</code>, <code>/answers 2 weeks</code>, <code>/answers month</code>, <code>/answers 2 months</code>, or <code>/answers 3 months</code>. Use <code>/answers leaderboard</code> to compare the team.</p><h2>Privacy and limits</h2><p>The worker does not request Brainly passwords, cookies, or session tokens. CAPTCHA and human-verification challenges are recorded as errors and are never bypassed.</p><p><a href="${escapeHtml(PUBLIC_APP_URL)}">Back to dashboard</a></p></div></div>`);
     if (req.method === "GET" && url.pathname.endsWith("/sync")) {
       const row = await rowForToken(url.searchParams.get("token") || "");
-      return row ? html(syncPage(row)) : html("This sync link is invalid or expired. Run /answers sync again in Slack.", 410);
+      return row ? html(syncPage(row, url.searchParams.get("token")!, row.sync_token_expires_at)) : html("This sync link is invalid or expired. Run /answers sync again in Slack.", 410);
+    }
+    if (req.method === "POST" && url.pathname.endsWith("/api/sync")) {
+      const cors = { "Access-Control-Allow-Origin": "*" };
+      const body = await req.json().catch(() => null);
+      if (!body || typeof body !== "object") return json({ error: "Invalid sync request." }, 400, cors);
+      const row = await rowForToken(typeof body.token === "string" ? body.token : "");
+      if (!row) return json({ error: "This sync link is invalid or expired. Run /answers sync again in Slack." }, 410, cors);
+      const normalizeProfile = (value: string) => value.replace(/\/$/, "").replace(/\/answers$/, "");
+      const profileUrl = normalizeProfile(cleanBrainlyUrl(typeof body.profileUrl === "string" ? body.profileUrl : ""));
+      if (!row.profile_url || profileUrl !== normalizeProfile(row.profile_url)) return json({ error: "This profile does not match the profile linked to your Slack account." }, 400, cors);
+      if (!Number.isSafeInteger(body.count) || body.count < 0) return json({ error: "The answer count must be a non-negative integer." }, 400, cors);
+      const capturedAt = nowIso();
+      await saveSync(row, profileUrl, body.count, typeof body.name === "string" ? body.name.slice(0, 100) : null);
+      const savedActivities = await saveActivities(row, profileUrl, body.activities, capturedAt).catch(() => 0);
+      return json({ ok: true, message: `Synced ${Number(body.count).toLocaleString()} Brainly answers to Supabase${savedActivities ? ` with ${savedActivities} dated activities` : ""}. Phone, PC, and Slack now read the same count.` }, 200, cors);
     }
     if (req.method === "POST") {
       const raw = await req.text();

@@ -15,10 +15,12 @@
       <h2>1. Link your profile</h2>
       <p>In Slack, run:</p>
       <pre><code>/answers link https://brainly.ph/app/profile/44277290</code></pre>
-      <p>Replace the example URL with your own public Brainly profile URL. The GitHub Actions worker checks saved profiles every six hours, clicks <strong>Load more</strong> when available, reads the account Answers total, and stores dated <code>answered</code> activity.</p>
+      <p>Replace the example URL with your own public Brainly profile URL. The GitHub Actions worker checks saved profiles every six hours, clicks <strong>Load more</strong> when available, reads the account Answers total, and stores dated <code>answered</code> activity. Phone, PC, and Slack all read the same Supabase row.</p>
       <h2>2. Let the automatic worker run</h2>
-      <p>No answer count is entered manually. If Brainly asks “Are you human?” or blocks automated access, the worker records a clear error and does not bypass the protection. You may open <a href="sync.html">the automatic sync status page</a> for an explanation.</p>
-      <h2>3. Check progress</h2>
+      <p>The worker syncs on its schedule. If Brainly asks “Are you human?” or blocks automated access, the worker records a clear error and does not bypass the protection.</p>
+      <h2>3. If the worker is blocked, push from your browser</h2>
+      <p>Run <code>/answers sync</code> in Slack for a one-time link, drag the bookmarklet to your bookmarks bar, then click it on your loaded Brainly profile. It reads the visible Answers total and dated activity and posts them to Supabase with the one-time token. No count is typed in by hand, and no service-role key is ever placed in browser code. See <a href="sync.html">the sync page</a> for details.</p>
+      <h2>4. Check progress</h2>
       <ul>
         <li><code>/answers</code> — latest lifetime count.</li>
         <li><code>/answers week</code> — last 7 days.</li>
